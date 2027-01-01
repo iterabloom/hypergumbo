@@ -37,12 +37,6 @@ dev = [
   "yamllint~=1.38.0",
   "check-jsonschema~=0.36.1",
 ]
-# Embeddings for full-quality output (elevator pitch, semantic ranking)
-# Pulls in sentence-transformers which requires PyTorch (~2GB)
-# Install with: pip install hypergumbo[embeddings] or ./scripts/install-embeddings
-embeddings = [
-  "sentence-transformers~=5.7",
-]
 # SCIP-backed Rust analysis via rust-analyzer (BUG-06 path (a)).
 # Without this extra, --backend rust-analyzer hits the BUG-06 runtime gate.
 # Install with: pipx install 'hypergumbo[rust-analyzer]'

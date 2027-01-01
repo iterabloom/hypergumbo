@@ -28,27 +28,6 @@
 #   scripts/X    repository development tooling, not the installed CLI
 version: 1
 modules:
-  hypergumbo_core._hf_noise:
-    zone: in_process
-    commands:
-    - sketch
-    - survey
-    - 'slice, search, routes, explain, impact, symbols, test-coverage, dead-code-maybe,
-      repeat-finder, io-boundaries, verify-claims (the results-cache lookup imports the module, --minimal included)'
-    - cache-status
-    - cache-clear
-    - install-embeddings
-    - add-extras
-    - remove-extras
-    - python -m hypergumbo_core.test_masking
-    - jank (a cached survey's lookup)
-    sites:
-    - function: suppress_hf_noise
-      primitive: os.environ.setdefault
-      family: env_write
-      count: 1
-      purpose: at import of sketch_embeddings (lazy, not at package import), set four Hugging Face
-        progress-bar and warning-suppression variables where unset; a value the user set is kept
   hypergumbo_core.analyze.base:
     zone: in_process
     commands:
@@ -199,36 +178,6 @@ modules:
   hypergumbo_core.commands.extras:
     zone: install
     sites:
-    - function: _fetch_embedding_models
-      primitive: subprocess.run
-      family: process
-      count: 1
-      target: python -c 'from hypergumbo_core.sketch_embeddings import fetch_embedding_models;
-        fetch_embedding_models()' (downloads the embedding model from huggingface.co);
-        started in the filesystem root, never the directory the command is typed in
-      commands:
-      - install-embeddings
-      - add-extras
-      purpose: fetch the embedding model weights in a fresh interpreter after the library is
-        installed; analysis never downloads them (INV-gujus)
-    - function: _install_embeddings_impl
-      primitive: subprocess.run
-      family: process
-      count: 1
-      target: python -m pip install sentence-transformers~=5.7; started in the filesystem
-        root, never the directory the command is typed in
-      commands:
-      - add-extras
-      purpose: install the embedding extras (pip; downloads from PyPI)
-    - function: _uninstall_embeddings_impl
-      primitive: subprocess.run
-      family: process
-      count: 1
-      target: python -m pip uninstall -y sentence-transformers; started in the filesystem
-        root, never the directory the command is typed in
-      commands:
-      - remove-extras
-      purpose: remove the embedding extras
     - function: _uninstall_grammars
       primitive: subprocess.run
       family: process
@@ -238,26 +187,6 @@ modules:
       commands:
       - remove-extras
       purpose: remove the source-built grammars
-    - function: cmd_install_embeddings
-      primitive: subprocess.run
-      family: process
-      count: 1
-      target: python -m pip install sentence-transformers~=5.7; started in the filesystem
-        root, never the directory the command is typed in
-      commands:
-      - install-embeddings
-      purpose: install sentence-transformers; this call does not fetch the models, the command
-        then does (_fetch_embedding_models, INV-gujus)
-    - function: cmd_uninstall_embeddings
-      primitive: subprocess.run
-      family: process
-      count: 2
-      target: python -m pip uninstall -y sentence-transformers (and torch, torchvision, torchaudio
-        with --all); each started in the filesystem root, never the directory the command is
-        typed in
-      commands:
-      - uninstall-embeddings
-      purpose: remove sentence-transformers (optionally PyTorch)
   hypergumbo_core.commands.impact_change:
     sites:
     - function: plain_survey
@@ -1590,126 +1519,6 @@ modules:
       family: dynamic_import
       count: 1
       purpose: import an analyzer module by name from the first-party package list (hypergumbo_lang_mainstream/common/extended1)
-  hypergumbo_core.sketch_embeddings:
-    sites:
-    - function: _ensure_hf_offline_for_cached_models
-      primitive: os.environ.__setitem__
-      family: env_write
-      count: 1
-      zone: in_process
-      commands:
-      - sketch
-      - survey
-      - 'on a results-cache miss without --minimal: slice, search, routes, explain, impact,
-        symbols, test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
-      purpose: set HF_HUB_OFFLINE=1 before any runtime model load, so the loader can never
-        download during analysis (INV-gujus); a value the user set is kept only if huggingface_hub
-        reads it as offline (1/ON/YES/TRUE), and 0, false or no is replaced
-    - function: _load_embedding_model
-      primitive: sentence_transformers.SentenceTransformer
-      family: network
-      count: 1
-      zone: in_process
-      commands:
-      - sketch
-      - survey
-      - 'on a results-cache miss without --minimal: slice, search, routes, explain, impact,
-        symbols, test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
-      purpose: the SentenceTransformer CLASS is handed to _load_st_model_offline_first, which
-        loads from the local HF cache only (local_files_only=True, HF_HUB_OFFLINE=1) and degrades
-        when the model is absent; it never downloads (INV-gujus)
-    - function: _load_st_model_offline_first
-      primitive: os.environ.__setitem__
-      family: env_write
-      count: 2
-      zone: in_process
-      commands:
-      - sketch
-      - survey
-      - 'on a results-cache miss without --minimal: slice, search, routes, explain, impact,
-        symbols, test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
-      purpose: set HF_HUB_OFFLINE=1 for the cache-only load; on a miss, put the caller's prior
-        value back before raising (the second write); on success leave it set for the rest
-        of the process, replacing any value the caller had (INV-dasig)
-    - function: _load_st_model_offline_first
-      primitive: os.environ.pop
-      family: env_write
-      count: 1
-      zone: in_process
-      commands:
-      - sketch
-      - survey
-      - 'on a results-cache miss without --minimal: slice, search, routes, explain, impact,
-        symbols, test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
-      purpose: 'on a miss with no prior value, remove HF_HUB_OFFLINE again: the other half
-        of the restore'
-    - function: _restore_no_proxy
-      primitive: os.environ.__delitem__
-      family: env_write
-      count: 2
-      zone: in_process
-      commands:
-      - sketch
-      - survey
-      - 'on a results-cache miss without --minimal: slice, search, routes, explain, impact,
-        symbols, test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
-      purpose: restore NO_PROXY and no_proxy to the values _sanitize_no_proxy_for_httpx saved,
-        deleting them where they were unset
-    - function: _restore_no_proxy
-      primitive: os.environ.__setitem__
-      family: env_write
-      count: 2
-      zone: in_process
-      commands:
-      - sketch
-      - survey
-      - 'on a results-cache miss without --minimal: slice, search, routes, explain, impact,
-        symbols, test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
-      purpose: restore NO_PROXY and no_proxy to the values _sanitize_no_proxy_for_httpx saved,
-        deleting them where they were unset
-    - function: _sanitize_no_proxy_for_httpx
-      primitive: os.environ.__setitem__
-      family: env_write
-      count: 1
-      zone: in_process
-      commands:
-      - sketch
-      - survey
-      - 'on a results-cache miss without --minimal: slice, search, routes, explain, impact,
-        symbols, test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims'
-      purpose: drop IPv6 CIDR entries from NO_PROXY / no_proxy for the duration of a model
-        load (httpx cannot parse them); the originals go to _restore_no_proxy
-    - function: fetch_embedding_models
-      primitive: huggingface_hub.snapshot_download
-      family: network
-      count: 1
-      zone: install
-      target: 'huggingface.co (microsoft/unixcoder-base, one revision, six named files)'
-      commands:
-      - install-embeddings
-      - add-extras
-      purpose: 'the one place a model is fetched, reached only from the install path in a fresh
-        interpreter (INV-gujus); the files are then compared with the hashes in this
-        release before anything loads them'
-    - function: fetch_embedding_models
-      primitive: os.environ.__setitem__
-      family: env_write
-      count: 1
-      zone: install
-      commands:
-      - install-embeddings
-      - add-extras
-      purpose: put HF_HUB_OFFLINE back to the caller's value after the install-path download
-    - function: fetch_embedding_models
-      primitive: os.environ.pop
-      family: env_write
-      count: 1
-      zone: install
-      commands:
-      - install-embeddings
-      - add-extras
-      purpose: 'lift HF_HUB_OFFLINE before importing the library so the install-path download
-        may proceed (INV-gujus: the one place)'
   hypergumbo_core.spec_validator:
     zone: in_process
     commands:

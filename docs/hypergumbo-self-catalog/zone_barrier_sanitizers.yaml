@@ -30,11 +30,6 @@ transforms:
     functions:
       python:
         - hypergumbo_core.safety_zones._safety_zone_barrier
-  - input_taint: install_embeddings_entry
-    output_taint: trusted_zone_sink
-    functions:
-      python:
-        - hypergumbo_core.safety_zones._safety_zone_barrier
   - input_taint: build_grammars_entry
     output_taint: trusted_zone_sink
     functions:

@@ -59,7 +59,6 @@ extra_catalogs:
   sources:
     - hypergumbo-self-catalog/runtime_cli_sources.yaml
     - hypergumbo-self-catalog/install_gitleaks_sources.yaml
-    - hypergumbo-self-catalog/install_embeddings_sources.yaml
     - hypergumbo-self-catalog/build_grammars_sources.yaml
     - hypergumbo-self-catalog/install_rust_analyzer_sources.yaml
     - hypergumbo-self-catalog/install_backend_sources.yaml
@@ -126,12 +125,7 @@ claims:
 
   - id: runtime-cli-no-network
     text: |
-      Runtime CLI subcommands do not initiate network sends. Embedding
-      model weights are downloaded only by install-embeddings (and by
-      add-extras when it installs embeddings); analysis loads them from
-      the local cache only, and when they are absent it runs without
-      embeddings rather than fetching them (INV-gujus). Installing the
-      embeddings extra with pip installs the library, not the weights.
+      Runtime CLI subcommands do not initiate network sends.
 
       The one stated exception is the scip-java backend, and only when it
       is enabled (--backend scip-java, HYPERGUMBO_SCIP_JAVA=1, a
@@ -314,40 +308,6 @@ claims:
     constraint:
       taint_flow:
         source_taint: install_gitleaks_entry
-        prohibited_sink_zone: dev_zone
-
-  # =========================================================================
-  # install-embeddings
-  # Allowed: subprocess (pip), network (HF model download), tmp_artifact.
-  # Prohibited: host_fs, install_artifact (no binary copies), dev_zone.
-  # =========================================================================
-  - id: install-embeddings-no-host-fs
-    text: |
-      install-embeddings does not write directly to arbitrary filesystem
-      paths. The pip subprocess writes to site-packages on its own, and
-      the Hugging Face library writes the model it downloads to its own
-      cache ($HF_HOME, default ~/.cache/huggingface); hypergumbo's code
-      does not write outside its wrappers.
-    constraint:
-      taint_flow:
-        source_taint: install_embeddings_entry
-        prohibited_sink_zone: host_fs
-
-  - id: install-embeddings-no-install-artifact
-    text: |
-      install-embeddings does not copy install artifacts to ~/.local/bin
-      or similar (no install_artifact wrapper calls).
-    constraint:
-      taint_flow:
-        source_taint: install_embeddings_entry
-        prohibited_sink_zone: install_artifact
-
-  - id: install-embeddings-no-dev-zone
-    text: |
-      install-embeddings does not transitively reach dev-zone code paths.
-    constraint:
-      taint_flow:
-        source_taint: install_embeddings_entry
         prohibited_sink_zone: dev_zone
 
   # =========================================================================

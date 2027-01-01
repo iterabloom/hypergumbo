@@ -3,12 +3,10 @@
 # covers: packages/hypergumbo-core/src/hypergumbo_core/sketch.py
 """One rule for which README text can be the project's description.
 
-The heuristic and the embedding extractor both read the README through
-``readme_prose.description_lines``. A callout-skipping rule kept in one
-extractor only lets the other end the sketch's first line with a README
-callout and its marker (``... understand a codebase. > Requires Python
-3.10+.``). These tests hold each extractor to the shared rule on the same
-fixtures, and hold the rule itself per README format.
+The sketch reads the README through ``readme_prose.description_lines``, which
+drops callouts, so its first line never ends in one (``... understand a
+codebase. > Requires Python 3.10+.``). These tests hold the sketch's extractor
+to that rule, and the rule itself per README format.
 """
 
 from __future__ import annotations
@@ -17,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from hypergumbo_core import sketch, sketch_embeddings
+from hypergumbo_core import sketch
 from hypergumbo_core.readme_prose import description_lines, find_description, plain_inline
 
 DESCRIPTION = "Widget is a tool that turns source code into maps."
@@ -55,8 +53,8 @@ A batteries-included builder for Node.js.
 """
 
 
-def _candidates(text: str) -> str:
-    return " ".join(line for _i, line in sketch_embeddings._readme_candidate_lines(text))
+def _lines(text: str) -> str:
+    return " ".join(line.strip() for line in description_lines(text) if line.strip())
 
 
 def _heuristic(tmp_path: Path, text: str, name: str = "README.md") -> str:
@@ -67,45 +65,25 @@ def _heuristic(tmp_path: Path, text: str, name: str = "README.md") -> str:
     return result
 
 
-def test_both_extractors_drop_a_callout_that_follows_the_description(tmp_path: Path) -> None:
-    """A callout after the description is dropped, on each path. Reach
+def test_a_callout_that_follows_the_description_is_dropped(tmp_path: Path) -> None:
+    """A callout after the description is dropped. Reach
     first: the description is there."""
     assert _heuristic(tmp_path, CALLOUT_AFTER_PROSE) == DESCRIPTION
-    candidates = _candidates(CALLOUT_AFTER_PROSE)
+    candidates = _lines(CALLOUT_AFTER_PROSE)
     assert DESCRIPTION in candidates
     for callout in ("Requires Python", "Intel Mac", ">", "Output:"):
         assert callout not in candidates
 
 
-def test_both_extractors_keep_a_tagline_written_as_a_blockquote(tmp_path: Path) -> None:
+def test_a_tagline_written_as_a_blockquote_is_kept(tmp_path: Path) -> None:
     """A blockquote that is the first prose IS the description; one that
     follows prose is a callout. Skipping every blockquote loses the first."""
     tagline = "**A query builder that is _flexible_ and _fun_ to use!**"
     assert _heuristic(tmp_path, TAGLINE_IN_A_BLOCKQUOTE) == tagline
-    candidates = _candidates(TAGLINE_IN_A_BLOCKQUOTE)
+    candidates = _lines(TAGLINE_IN_A_BLOCKQUOTE)
     assert tagline in candidates
     assert "> " not in candidates
     assert "Upgrading from 2.x" not in candidates
-
-
-@pytest.mark.parametrize("embedding_result", [
-    None,  # the scorer found nothing: the heuristic answers
-    "[widget.js](https://widget.example/documentation/) "
-    "**A query builder that is _flexible_ and _fun_ to use!**",
-])
-def test_the_description_is_printed_without_markup(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-        embedding_result: str | None) -> None:
-    """Whichever extractor found it. The scorer needs a model, so its result
-    is supplied; what is under test is what happens to a result."""
-    (tmp_path / "README.md").write_text(TAGLINE_IN_A_BLOCKQUOTE)
-    monkeypatch.setattr(sketch_embeddings, "extract_readme_description_embedding",
-                        lambda _path: embedding_result)
-    description = sketch._extract_readme_description(tmp_path)
-    assert description is not None
-    assert description.endswith("A query builder that is flexible and fun to use!")
-    for markup in ("**", "_", "](", ">"):
-        assert markup not in description
 
 
 @pytest.mark.parametrize(("name", "text", "callouts"), [
@@ -185,12 +163,12 @@ def test_plain_inline(raw: str, plain: str) -> None:
     assert plain_inline(raw) == plain
 
 
-def test_this_repositorys_readme_gives_one_description_on_both_paths() -> None:
+def test_this_repositorys_readme_gives_its_description() -> None:
     """This repository's README, whose callout follows its description."""
     readme = Path(__file__).resolve().parents[3] / "README.md"
     heuristic = sketch._extract_readme_description_heuristic(readme, 300)
     assert heuristic is not None and heuristic.endswith("understand a codebase.")
-    candidates = _candidates(readme.read_text())
+    candidates = _lines(readme.read_text())
     assert heuristic in candidates
     assert "Requires Python" not in candidates
 
@@ -249,3 +227,12 @@ def test_an_unfinished_sentence_is_finished_from_the_paragraph_below() -> None:
 def test_a_link_in_rst_is_shown_by_its_text() -> None:
     assert plain_inline("a wrapper around `HDF5 <https://h.org>`_, and `b`") == (
         "a wrapper around HDF5, and `b`")
+
+
+def test_the_description_is_printed_without_markup(tmp_path: Path) -> None:
+    (tmp_path / "README.md").write_text(TAGLINE_IN_A_BLOCKQUOTE)
+    description = sketch._extract_readme_description(tmp_path)
+    assert description is not None
+    assert description.endswith("A query builder that is flexible and fun to use!")
+    for markup in ("**", "_", "](", ">"):
+        assert markup not in description

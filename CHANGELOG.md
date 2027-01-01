@@ -38,7 +38,7 @@ Rust and Go method calls reach the right function more often, more built-in type
 - **A JavaScript module that exports a function still offers its other exports.** `lib.extra()` was left unresolved.
 - **`JSON.stringify()` is no longer linked to a repository's own `stringify`.**
 - **`pip install hypergumbo` needs no C compiler, and works on Linux ARM, Alpine and Intel Macs.** Three grammar packages had no wheel there.
-- **The sketch's opening description finds the right paragraph more often**, without the optional language model.
+- **The sketch's opening description finds the right paragraph more often**.
 - **A route with a converter is matched** (`/orders/<int:id>` in Flask and Django, `/orders/{id:int}` in Starlette). A client call to one had no edge.
 - **A JavaScript `fetch` is linked by the method its options state.** ``fetch(`/items/${id}`, {method: 'POST'})`` was linked to the GET handler. A method held in a variable is no longer assumed to be GET.
 - **A TypeScript call with type arguments after `await` or another operator is in the map** (`await api.get<Order>(url)`). It was read as no call.
@@ -48,6 +48,11 @@ Rust and Go method calls reach the right function more often, more built-in type
 - **With rust-analyzer on, common method names are no longer dropped.** `out.flush()`, where `out` is `io::stdout()`, was missing from the map. On ripgrep the backend names 2,902 calls, up from 1,866, `Command::spawn` among them.
 - **A Go method call resolves when the file does not import the type's package** (`c := wrap.Make(); c.Do()`). On lazygit, 167 more calls reach their method.
 - **An answer is no longer served from before your last edit.** After an edit to a `Makefile`, `Dockerfile`, `pyproject.toml`, YAML or other non-code file, `search` and its siblings kept reporting the old names. A new Python version or an edited catalogue also starts afresh. `repo_fingerprint_scheme` is `hypergumbo-repofp-v4`.
+
+### Removed
+
+- **The sketch's language model.** Plain rules describe projects better: blind readers preferred them on 30 repositories, and a sketch needs no PyTorch.
+- **With it go** `install-embeddings`, `uninstall-embeddings`, the `[embeddings]` extra, and `sketch`'s `--config-extraction`, `--readme-debug`, `--max-config-files`, `--fleximax-lines` and `--max-chunk-chars`.
 
 ### Changed
 

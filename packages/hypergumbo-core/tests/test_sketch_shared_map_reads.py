@@ -22,7 +22,7 @@ from hypergumbo_core.sketch import (
     generate_sketch,
     shared_map_reads,
 )
-from hypergumbo_core.sketch_embeddings import _get_results_cache_dir
+from hypergumbo_core.repo_cache import _get_results_cache_dir
 
 
 def _write_survey(repo: Path, nodes: list[dict]) -> Path:

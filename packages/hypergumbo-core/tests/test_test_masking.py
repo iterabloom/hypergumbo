@@ -109,10 +109,10 @@ class TestFindLatestBehaviorMap:
         import time
 
         with patch(
-            "hypergumbo_core.sketch_embeddings._get_repo_fingerprint",
+            "hypergumbo_core.repo_cache._get_repo_fingerprint",
             return_value="abc123",
         ), patch(
-            "hypergumbo_core.sketch_embeddings._get_xdg_cache_base",
+            "hypergumbo_core.repo_cache._get_xdg_cache_base",
             return_value=tmp_path,
         ):
             # Create two state/analyzer dirs
@@ -134,10 +134,10 @@ class TestFindLatestBehaviorMap:
     def test_returns_none_when_no_cache(self, tmp_path: Path) -> None:
         """Should return None when no results directory exists."""
         with patch(
-            "hypergumbo_core.sketch_embeddings._get_repo_fingerprint",
+            "hypergumbo_core.repo_cache._get_repo_fingerprint",
             return_value="abc123",
         ), patch(
-            "hypergumbo_core.sketch_embeddings._get_xdg_cache_base",
+            "hypergumbo_core.repo_cache._get_xdg_cache_base",
             return_value=tmp_path,
         ):
             result = find_latest_behavior_map(tmp_path / "repo")
@@ -146,10 +146,10 @@ class TestFindLatestBehaviorMap:
     def test_returns_none_when_no_json_files(self, tmp_path: Path) -> None:
         """Should return None when results dir exists but has no JSON."""
         with patch(
-            "hypergumbo_core.sketch_embeddings._get_repo_fingerprint",
+            "hypergumbo_core.repo_cache._get_repo_fingerprint",
             return_value="abc123",
         ), patch(
-            "hypergumbo_core.sketch_embeddings._get_xdg_cache_base",
+            "hypergumbo_core.repo_cache._get_xdg_cache_base",
             return_value=tmp_path,
         ):
             results_dir = tmp_path / "abc123" / "results" / "state1"
@@ -167,10 +167,10 @@ class TestFindLatestBehaviorMap:
         crash the walk. The discovery treats them as no-results.
         """
         with patch(
-            "hypergumbo_core.sketch_embeddings._get_repo_fingerprint",
+            "hypergumbo_core.repo_cache._get_repo_fingerprint",
             return_value="abc123",
         ), patch(
-            "hypergumbo_core.sketch_embeddings._get_xdg_cache_base",
+            "hypergumbo_core.repo_cache._get_xdg_cache_base",
             return_value=tmp_path,
         ):
             results_dir = tmp_path / "abc123" / "results"

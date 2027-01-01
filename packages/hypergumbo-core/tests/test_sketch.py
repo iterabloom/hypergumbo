@@ -53,26 +53,6 @@ from hypergumbo_core.datamodels import DataModel
 from hypergumbo_core.cli import cmd_sketch, _validate_require_sections
 
 
-def _has_sentence_transformers() -> bool:
-    """Check if sentence-transformers is installed AND its weights are cached.
-
-    Only checks via import - does NOT try to install because pip install
-    during test collection causes OOM on small CI runners.
-    CI can optionally install sentence-transformers in a separate step.
-
-    The cached weights are part of the precondition: analysis never
-    downloads a model (INV-gujus), so with the library but no weights these
-    tests would exercise the degraded path, not the one they are about.
-    """
-    try:
-        import sentence_transformers
-        del sentence_transformers  # Silence F841 (unused variable)
-        from hypergumbo_core.cli import _embedding_models_cached
-        return _embedding_models_cached()
-    except ImportError:
-        return False
-
-
 class TestSketchStats:
     """Tests for SketchStats dataclass and methods."""
 
@@ -1262,171 +1242,14 @@ class TestExtractReadmeDescriptionHeuristic:
         assert result == "This is complete."
 
     def test_returns_none_when_no_content(self, tmp_path: Path) -> None:
-        """Returns None when both embedding and heuristic fail."""
-        from unittest.mock import patch
+        """Returns None when the README describes nothing."""
         from hypergumbo_core.sketch import _extract_readme_description
 
         readme = tmp_path / "README.md"
         # README with only title and section header - no description
         readme.write_text("# Title\n\n## Installation\nSteps here.")
 
-        # Mock embedding to return None
-        with patch(
-            "hypergumbo_core.sketch_embeddings.extract_readme_description_embedding",
-            return_value=None
-        ):
-            result = _extract_readme_description(tmp_path)
-            assert result is None
-
-    def test_fallback_when_embedding_fails(self, tmp_path: Path) -> None:
-        """Falls back to heuristic when embedding returns None."""
-        from unittest.mock import patch
-        from hypergumbo_core.sketch import _extract_readme_description
-
-        readme = tmp_path / "README.md"
-        readme.write_text("# Project\n\nHeuristic description text.\n")
-
-        # Mock embedding to return None (simulating failure/unavailable)
-        with patch(
-            "hypergumbo_core.sketch_embeddings.extract_readme_description_embedding",
-            return_value=None
-        ):
-            result = _extract_readme_description(tmp_path)
-            assert result == "Heuristic description text."
-
-    def test_fallback_when_embedding_raises(self, tmp_path: Path) -> None:
-        """Falls back to heuristic when embedding raises exception."""
-        from unittest.mock import patch
-        from hypergumbo_core.sketch import _extract_readme_description
-
-        readme = tmp_path / "README.md"
-        readme.write_text("# Project\n\nFallback description.\n")
-
-        # Mock embedding to raise an exception
-        with patch(
-            "hypergumbo_core.sketch_embeddings.extract_readme_description_embedding",
-            side_effect=ImportError("No module")
-        ):
-            result = _extract_readme_description(tmp_path)
-            assert result == "Fallback description."
-
-
-class TestReadmeLineFilterable:
-    """Tests for _is_readme_line_filterable helper."""
-
-    def test_skips_empty_lines(self) -> None:
-        """Empty lines are filterable."""
-        from hypergumbo_core.sketch_embeddings import _is_readme_line_filterable
-        assert _is_readme_line_filterable("") is True
-        assert _is_readme_line_filterable("   ") is True
-
-    def test_skips_badges(self) -> None:
-        """Badge markdown is filterable."""
-        from hypergumbo_core.sketch_embeddings import _is_readme_line_filterable
-        assert _is_readme_line_filterable("[![Build](https://img.shields.io/badge)](link)") is True
-        assert _is_readme_line_filterable("![Logo](logo.png)") is True
-
-    def test_skips_link_only_lines(self) -> None:
-        """Pure link lines are filterable."""
-        from hypergumbo_core.sketch_embeddings import _is_readme_line_filterable
-        assert _is_readme_line_filterable("[Link](https://example.com)") is True
-
-    def test_skips_html_comments(self) -> None:
-        """HTML comments are filterable."""
-        from hypergumbo_core.sketch_embeddings import _is_readme_line_filterable
-        assert _is_readme_line_filterable("<!-- Comment -->") is True
-
-    def test_keeps_text_content(self) -> None:
-        """Normal text is not filterable."""
-        from hypergumbo_core.sketch_embeddings import _is_readme_line_filterable
-        assert _is_readme_line_filterable("This is a project description.") is False
-
-    def test_keeps_html_with_text(self) -> None:
-        """HTML containing text is kept."""
-        from hypergumbo_core.sketch_embeddings import _is_readme_line_filterable
-        assert _is_readme_line_filterable("<p>Project description here</p>") is False
-
-    def test_skips_link_reference_definitions(self) -> None:
-        """Markdown link reference definitions are filterable."""
-        from hypergumbo_core.sketch_embeddings import _is_readme_line_filterable
-        # Common pattern at top of READMEs
-        assert _is_readme_line_filterable("[bep]: https://github.com/bep") is True
-        assert _is_readme_line_filterable("[docs]: https://example.com/docs") is True
-        # With extra whitespace
-        assert _is_readme_line_filterable("[link]:  https://example.com") is True
-        # But keep inline links in text
-        assert _is_readme_line_filterable("See [the docs](https://example.com) for more.") is False
-
-    def test_skips_github_callout_syntax(self) -> None:
-        """GitHub callout syntax is filterable."""
-        from hypergumbo_core.sketch_embeddings import _is_readme_line_filterable
-        assert _is_readme_line_filterable("> [!NOTE]") is True
-        assert _is_readme_line_filterable("> [!IMPORTANT]") is True
-        assert _is_readme_line_filterable("> [!WARNING]") is True
-        assert _is_readme_line_filterable(">  [!TIP]") is True  # Extra space
-        # But keep regular blockquotes
-        assert _is_readme_line_filterable("> This is a regular quote") is False
-
-
-class TestDedupeRepeatedPrefix:
-    """Tests for _dedupe_repeated_prefix helper."""
-
-    def test_single_word_repetition(self) -> None:
-        """Single word repeated gets collapsed."""
-        from hypergumbo_core.sketch_embeddings import _dedupe_repeated_prefix
-        assert _dedupe_repeated_prefix("foo foo bar") == "foo bar"
-        assert _dedupe_repeated_prefix("foo foo foo bar") == "foo bar"
-        assert _dedupe_repeated_prefix("hypergumbo hypergumbo is a CLI") == "hypergumbo is a CLI"
-
-    def test_two_word_repetition(self) -> None:
-        """Two-word phrase repeated gets collapsed."""
-        from hypergumbo_core.sketch_embeddings import _dedupe_repeated_prefix
-        assert _dedupe_repeated_prefix("foo bar foo bar baz") == "foo bar baz"
-        assert _dedupe_repeated_prefix("foo bar foo bar foo bar baz") == "foo bar baz"
-
-    def test_three_word_repetition(self) -> None:
-        """Three-word phrase repeated gets collapsed."""
-        from hypergumbo_core.sketch_embeddings import _dedupe_repeated_prefix
-        assert _dedupe_repeated_prefix("a b c a b c d") == "a b c d"
-        assert _dedupe_repeated_prefix("a b c a b c a b c d") == "a b c d"
-
-    def test_no_repetition(self) -> None:
-        """Text without repetition is unchanged."""
-        from hypergumbo_core.sketch_embeddings import _dedupe_repeated_prefix
-        assert _dedupe_repeated_prefix("foo bar baz") == "foo bar baz"
-        assert _dedupe_repeated_prefix("hypergumbo is a CLI") == "hypergumbo is a CLI"
-
-    def test_empty_and_short_text(self) -> None:
-        """Empty and single-word text is unchanged."""
-        from hypergumbo_core.sketch_embeddings import _dedupe_repeated_prefix
-        assert _dedupe_repeated_prefix("") == ""
-        assert _dedupe_repeated_prefix("foo") == "foo"
-
-    def test_entire_text_is_repetition(self) -> None:
-        """If entire text is repeated phrase, collapse to single occurrence."""
-        from hypergumbo_core.sketch_embeddings import _dedupe_repeated_prefix
-        assert _dedupe_repeated_prefix("foo foo") == "foo"
-        assert _dedupe_repeated_prefix("foo foo foo") == "foo"
-        assert _dedupe_repeated_prefix("a b a b") == "a b"
-
-    def test_longer_phrase_repetition(self) -> None:
-        """Longer phrases (up to 10 words) are handled."""
-        from hypergumbo_core.sketch_embeddings import _dedupe_repeated_prefix
-        phrase = "one two three four five"
-        text = f"{phrase} {phrase} remaining"
-        assert _dedupe_repeated_prefix(text) == f"{phrase} remaining"
-
-    def test_max_phrase_len_respected(self) -> None:
-        """Repetitions beyond max_phrase_len are not detected."""
-        from hypergumbo_core.sketch_embeddings import _dedupe_repeated_prefix
-        # 11-word phrase repeated should not be detected with default max=10
-        long_phrase = "a b c d e f g h i j k"  # 11 words
-        text = f"{long_phrase} {long_phrase} end"
-        # Should be unchanged since we only check up to 10-word phrases
-        assert _dedupe_repeated_prefix(text) == text
-        # But with higher max, it would be detected
-        assert _dedupe_repeated_prefix(text, max_phrase_len=11) == f"{long_phrase} end"
-
+        assert _extract_readme_description(tmp_path) is None
 
 class TestCollectSourceFiles:
     """Tests for source file collection."""
@@ -2246,31 +2069,6 @@ class TestFormatAdditionalFiles:
         assert guide in candidates and len(candidates) == 5  # reach
         assert with_order == [guide]
         assert without == [tmp_path / "conf" / "deep" / "c.md"]
-
-    def test_selection_needs_no_embedding_model(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Additional Files selection loads no embedding model: it must
-        work, and be the same, with the embedding stack present, absent or
-        broken (history: WI-patof)."""
-        from hypergumbo_core import sketch_embeddings
-        from hypergumbo_core.sketch import _select_additional_files
-
-        (tmp_path / "README.md").write_text("# Project\n")
-        (tmp_path / "docs").mkdir()
-        (tmp_path / "docs" / "design.md").write_text("How it works.")
-        (tmp_path / "settings.yaml").write_text("a: 1\n")
-        plain = _select_additional_files(tmp_path, [], [], {})[0]
-
-        def refuse(*_args: object, **_kwargs: object) -> None:
-            raise AssertionError("an embedding model was requested")
-
-        monkeypatch.setattr(sketch_embeddings, "_load_embedding_model", refuse)
-        for available in (True, False):
-            monkeypatch.setattr(
-                sketch_embeddings, "_has_sentence_transformers", lambda a=available: a)
-            assert _select_additional_files(tmp_path, [], [], {})[0] == plain
-        assert len(plain) == 3  # reach: something was selected
 
     def test_uses_cached_centrality_scores(self, tmp_path: Path) -> None:
         """Uses pre-computed centrality scores from cached results."""
@@ -5113,7 +4911,7 @@ class TestCLISketch:
     def test_sketch_caches_to_file(self, tmp_path: Path, capsys) -> None:
         """Sketch is cached to a file in the cache directory."""
         from hypergumbo_core.cli import main
-        from hypergumbo_core.sketch_embeddings import _get_results_cache_dir
+        from hypergumbo_core.repo_cache import _get_results_cache_dir
 
         (tmp_path / "app.py").write_text("def main():\n    pass\n")
 
@@ -5134,7 +4932,7 @@ class TestCLISketch:
     def test_sketch_cache_filename_with_flags(self, tmp_path: Path, capsys) -> None:
         """Sketch cache filename includes non-default flags."""
         from hypergumbo_core.cli import main
-        from hypergumbo_core.sketch_embeddings import _get_results_cache_dir
+        from hypergumbo_core.repo_cache import _get_results_cache_dir
 
         (tmp_path / "app.py").write_text("def main():\n    pass\n")
 
@@ -6160,7 +5958,7 @@ class TestConfigExtraction:
 
     def test_extract_package_json_fields(self, tmp_path: Path) -> None:
         """Extracts key fields from package.json."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "package.json").write_text('''{
             "name": "my-project",
@@ -6176,7 +5974,7 @@ class TestConfigExtraction:
             }
         }''')
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "name: my-project" in result
         assert "version: 1.2.3" in result
@@ -6187,19 +5985,19 @@ class TestConfigExtraction:
 
     def test_extract_non_dict_package_json(self, tmp_path: Path) -> None:
         """Handles non-dict package.json gracefully (returns empty)."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         # Valid JSON but not a dict - should be skipped
         (tmp_path / "package.json").write_text('"just a string"')
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         # Should not crash and should not include package.json info
         assert "package.json" not in result
 
     def test_extract_go_mod_fields(self, tmp_path: Path) -> None:
         """Extracts module and dependencies from go.mod."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "go.mod").write_text("""module github.com/example/myproject
 
@@ -6211,7 +6009,7 @@ require (
 )
 """)
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "module: github.com/example/myproject" in result
         assert "go: 1.21" in result
@@ -6219,7 +6017,7 @@ require (
 
     def test_extract_cargo_toml_fields(self, tmp_path: Path) -> None:
         """Extracts package info from Cargo.toml."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "Cargo.toml").write_text('''[package]
 name = "my-rust-project"
@@ -6227,7 +6025,7 @@ version = "0.1.0"
 license = "Apache-2.0"
 ''')
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "name: my-rust-project" in result
         assert "version: 0.1.0" in result
@@ -6235,7 +6033,7 @@ license = "Apache-2.0"
 
     def test_extract_pyproject_toml_fields(self, tmp_path: Path) -> None:
         """Extracts project info from pyproject.toml."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "pyproject.toml").write_text('''[project]
 name = "my-python-project"
@@ -6243,34 +6041,34 @@ version = "2.0.0"
 license = "GPL-3.0"
 ''')
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "name: my-python-project" in result
         assert "version: 2.0.0" in result
 
     def test_extract_license_detection(self, tmp_path: Path) -> None:
         """Detects license type from LICENSE file."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "LICENSE").write_text(
             "MIT License\n\n"
             "Permission is hereby granted, free of charge, to any person..."
         )
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "LICENSE: MIT" in result
 
     def test_extract_agpl_license(self, tmp_path: Path) -> None:
         """Detects AGPL license correctly (before GPL)."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "LICENSE").write_text(
             "GNU AFFERO GENERAL PUBLIC LICENSE\n"
             "Version 3, 19 November 2007\n"
         )
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "LICENSE: AGPL" in result
 
@@ -6281,7 +6079,7 @@ license = "GPL-3.0"
         including per-package LICENSE files in a monorepo — not just the first
         root file, so a dual-licensed AGPL+MPL repo reports both.
         """
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "LICENSE").write_text(
             "GNU AFFERO GENERAL PUBLIC LICENSE\nVersion 3, 19 November 2007\n"
@@ -6296,7 +6094,7 @@ license = "GPL-3.0"
             "MIT License\nPermission is hereby granted\n"
         )
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "AGPL" in result
         assert "MPL" in result
@@ -6305,19 +6103,19 @@ license = "GPL-3.0"
     def test_unrecognized_license_yields_no_tag(self, tmp_path: Path) -> None:
         """An unrecognized LICENSE produces no LICENSE line — the classifier
         returns None rather than mislabeling it."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "LICENSE").write_text(
             "Custom proprietary terms. All rights reserved.\n"
         )
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "LICENSE:" not in result
 
     def test_extract_lgpl_license(self, tmp_path: Path) -> None:
         """Detects LGPL license."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         # Use the actual LGPL-style text with both GPL and Lesser
         (tmp_path / "LICENSE").write_text(
@@ -6325,90 +6123,90 @@ license = "GPL-3.0"
             "Version 2.1, February 1999\n"
         )
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "LICENSE: LGPL" in result
 
     def test_extract_gpl_license(self, tmp_path: Path) -> None:
         """Detects GPL license."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "LICENSE").write_text(
             "GPL-3.0 License\n"
             "Version 3, 29 June 2007\n"
         )
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "LICENSE: GPL" in result
 
     def test_extract_apache_license(self, tmp_path: Path) -> None:
         """Detects Apache license."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "LICENSE").write_text(
             "Apache License\n"
             "Version 2.0, January 2004\n"
         )
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "LICENSE: Apache" in result
 
     def test_extract_bsd_license(self, tmp_path: Path) -> None:
         """Detects BSD license."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "LICENSE").write_text(
             "BSD 3-Clause License\n"
             "Copyright (c) 2023\n"
         )
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "LICENSE: BSD" in result
 
     def test_extract_mpl_license(self, tmp_path: Path) -> None:
         """Detects Mozilla Public License."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "LICENSE").write_text(
             "Mozilla Public License Version 2.0\n"
         )
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "LICENSE: MPL" in result
 
     def test_extract_isc_license(self, tmp_path: Path) -> None:
         """Detects ISC License."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "LICENSE").write_text(
             "ISC License\n"
             "Copyright (c) 2023\n"
         )
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "LICENSE: ISC" in result
 
     def test_extract_unlicense(self, tmp_path: Path) -> None:
         """Detects Unlicense."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "LICENSE").write_text(
             "This is free and unencumbered software released into the public domain.\n"
             "Unlicense\n"
         )
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "LICENSE: Unlicense" in result
 
     def test_extract_mix_exs(self, tmp_path: Path) -> None:
         """Extracts Elixir project info from mix.exs."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "mix.exs").write_text('''
 defmodule MyApp.MixProject do
@@ -6425,7 +6223,7 @@ defmodule MyApp.MixProject do
 end
 ''')
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "mix.exs" in result
         assert "my_app" in result
@@ -6434,7 +6232,7 @@ end
 
     def test_extract_build_gradle(self, tmp_path: Path) -> None:
         """Extracts Kotlin/Java project info from build.gradle.kts."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "build.gradle.kts").write_text('''
 plugins {
@@ -6450,7 +6248,7 @@ dependencies {
 }
 ''')
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "build.gradle.kts" in result
         assert "com.example" in result
@@ -6459,7 +6257,7 @@ dependencies {
 
     def test_extract_gemfile(self, tmp_path: Path) -> None:
         """Extracts Ruby gems from Gemfile."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "Gemfile").write_text('''
 source "https://rubygems.org"
@@ -6471,7 +6269,7 @@ gem "pg"
 gem "puma"
 ''')
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "Gemfile" in result
         assert "3.2.0" in result
@@ -6479,7 +6277,7 @@ gem "puma"
 
     def test_monorepo_subdir_support(self, tmp_path: Path) -> None:
         """Extracts config from monorepo subdirectories."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "server").mkdir()
         (tmp_path / "server" / "package.json").write_text('''{
@@ -6492,21 +6290,106 @@ gem "puma"
             "version": "2.0.0"
         }''')
 
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
+        result = _extract_config_info(tmp_path)
 
         assert "server/package.json" in result
         assert "client/package.json" in result
         assert "server-app" in result
         assert "client-app" in result
 
+    def test_truncates_long_output(self, tmp_path: Path) -> None:
+        """Truncates output when exceeding max_chars."""
+        from hypergumbo_core.sketch import _extract_config_info
+
+        # Create package.json with many dependencies
+        deps = {f"pkg-{i}": f"^{i}.0.0" for i in range(100)}
+        import json
+        (tmp_path / "package.json").write_text(json.dumps({
+            "name": "big-project",
+            "dependencies": deps
+        }))
+
+        result = _extract_config_info(
+            tmp_path,
+            max_chars=200
+        )
+
+        assert len(result) <= 200
+
+    def test_heuristic_is_default_mode(self, tmp_path: Path) -> None:
+        """Heuristic is the default mode when not specified."""
+        from hypergumbo_core.sketch import _extract_config_info
+
+        (tmp_path / "package.json").write_text('{"name": "test", "version": "1.0.0"}')
+
+        # Call without mode parameter - should use heuristic by default
+        result = _extract_config_info(tmp_path)
+
+        assert "name: test" in result
+        assert "version: 1.0.0" in result
+
+    def test_the_sketch_shows_the_configuration(self, tmp_path: Path) -> None:
+        (tmp_path / "package.json").write_text('''{
+            "name": "sketch-test",
+            "version": "1.0.0",
+            "dependencies": {"express": "^4.0.0"}
+        }''')
+        (tmp_path / "app.js").write_text("console.log('hello');\n")
+
+        sketch = generate_sketch(
+            tmp_path,
+            max_tokens=500,
+        )
+
+        assert "## Configuration" in sketch
+        assert "sketch-test" in sketch
+
+    def test_no_config_files_returns_empty(self, tmp_path: Path) -> None:
+        """Returns empty string when no config files found."""
+        from hypergumbo_core.sketch import _extract_config_info
+
+        (tmp_path / "app.py").write_text("print('hello')\n")
+
+        result = _extract_config_info(tmp_path)
+
+        assert result == ""
+
+    def test_invalid_json_handled_gracefully(self, tmp_path: Path) -> None:
+        """Handles invalid JSON in package.json gracefully."""
+        from hypergumbo_core.sketch import _extract_config_info
+
+        (tmp_path / "package.json").write_text("{ invalid json }")
+
+        # Should not raise, just return empty or partial result
+        result = _extract_config_info(tmp_path)
+
+        assert isinstance(result, str)
+
+    def test_pom_xml_extraction(self, tmp_path: Path) -> None:
+        """Extracts Maven coordinates from pom.xml."""
+        from hypergumbo_core.sketch import _extract_config_info
+
+        (tmp_path / "pom.xml").write_text('''<?xml version="1.0"?>
+<project>
+    <groupId>com.example</groupId>
+    <artifactId>my-app</artifactId>
+    <version>1.0-SNAPSHOT</version>
+    <packaging>jar</packaging>
+</project>
+''')
+
+        result = _extract_config_info(tmp_path)
+
+        assert "groupId: com.example" in result
+        assert "artifactId: my-app" in result
+        assert "version: 1.0-SNAPSHOT" in result
+
     def test_monorepo_packages_dir_manifests(self, tmp_path: Path) -> None:
-        """WI-lirub: the heuristic scan surfaces per-package manifest identity
-        for monorepo layouts under packages/ (depth 1-2), not only the flat
-        CONFIG_SUBDIRS set (server/client/...). Mirrors _collect_config_content's
-        monorepo glob so heuristic (and HYBRID-fallback) config_info covers every
-        sub-package's name/version, deterministically, on any monorepo.
+        """A monorepo's per-package manifests under packages/ (depth 1-2) are
+        described, not only those of the flat CONFIG_SUBDIRS set (server,
+        client, ...), so every sub-package's name and version is there.
         """
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
+        from hypergumbo_core.sketch import _extract_config_info
 
         (tmp_path / "pyproject.toml").write_text(
             '[project]\nname = "root-umbrella"\nversion = "9.9.9"\n'
@@ -6529,7 +6412,7 @@ gem "puma"
         )
 
         result = _extract_config_info(
-            tmp_path, mode=ConfigExtractionMode.HEURISTIC, max_chars=4000
+            tmp_path, max_chars=4000
         )
 
         # Root manifest still present.
@@ -6542,808 +6425,13 @@ gem "puma"
         # Excluded-dir manifest ignored.
         assert "vendored-dep" not in result
 
-    def test_truncates_long_output(self, tmp_path: Path) -> None:
-        """Truncates output when exceeding max_chars."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
-
-        # Create package.json with many dependencies
-        deps = {f"pkg-{i}": f"^{i}.0.0" for i in range(100)}
-        import json
-        (tmp_path / "package.json").write_text(json.dumps({
-            "name": "big-project",
-            "dependencies": deps
-        }))
-
-        result = _extract_config_info(
-            tmp_path,
-            mode=ConfigExtractionMode.HEURISTIC,
-            max_chars=200
-        )
-
-        assert len(result) <= 200
-
-    @pytest.mark.skipif(
-        not _has_sentence_transformers(),
-        reason="sentence-transformers not installed (1GB+ torch dependency)"
-    )
-    def test_embedding_mode_requires_model(self, tmp_path: Path) -> None:
-        """Embedding mode uses sentence-transformer model."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
-
-        (tmp_path / "package.json").write_text('''{
-            "name": "test-project",
-            "version": "1.0.0",
-            "description": "A project that uses PostgreSQL database",
-            "dependencies": {
-                "pg": "^8.0.0",
-                "express": "^4.0.0",
-                "lodash": "^4.0.0",
-                "uuid": "^9.0.0"
-            }
-        }''')
-
-        # Embedding mode should extract lines most similar to common questions
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.EMBEDDING)
-
-        # Should include relevant content (database-related lines)
-        assert "pg" in result or "PostgreSQL" in result
-
-    @pytest.mark.skipif(
-        not _has_sentence_transformers(),
-        reason="sentence-transformers not installed (1GB+ torch dependency)"
-    )
-    def test_embedding_mode_centroid_selection(self, tmp_path: Path) -> None:
-        """Embedding mode uses dual-probe centroid selection."""
-        from hypergumbo_core.sketch import (
-            _extract_config_info,
-            ConfigExtractionMode,
-        )
-        from hypergumbo_core.sketch_embeddings import (
-            ANSWER_PATTERNS,
-            BIG_PICTURE_QUESTIONS,
-        )
-
-        # Verify both probe lists exist
-        assert len(ANSWER_PATTERNS) > 0
-        assert len(BIG_PICTURE_QUESTIONS) > 0
-        # Answer patterns should have version/name/license examples
-        assert any("version" in p.lower() for p in ANSWER_PATTERNS)
-        assert any("license" in p.lower() for p in ANSWER_PATTERNS)
-        # Big-picture questions should have database/ML questions. None asks
-        # about the license: ANSWER_PATTERNS covers license declarations, and a
-        # license question would match verbose LICENSE file content.
-        assert any("database" in q.lower() for q in BIG_PICTURE_QUESTIONS)
-        assert any("ml" in q.lower() or "jax" in q.lower() for q in BIG_PICTURE_QUESTIONS)
-
-        # Create a long config with relevant content buried
-        (tmp_path / "package.json").write_text('''{
-            "name": "test-project",
-            "scripts": {
-                "build": "tsc",
-                "lint": "eslint .",
-                "format": "prettier --write ."
-            },
-            "dependencies": {
-                "mongodb": "^5.0.0"
-            }
-        }''')
-
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.EMBEDDING)
-
-        # Embedding mode should prioritize database dependency
-        assert "mongodb" in result.lower()
-
-    @pytest.mark.skipif(
-        not _has_sentence_transformers(),
-        reason="sentence-transformers not installed (1GB+ torch dependency)"
-    )
-    def test_embedding_mode_excludes_license_file(self, tmp_path: Path) -> None:
-        """Embedding mode excludes LICENSE files entirely.
-
-        LICENSE files contain verbose legal boilerplate. The heuristic path
-        already emits a compact one-liner like "LICENSE: MIT", so LICENSE
-        content should not be included in the embedding candidate pool.
-        """
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
-
-        # Create a rich package.json and a verbose LICENSE
-        (tmp_path / "package.json").write_text('''{
-            "name": "test-project",
-            "version": "1.0.0",
-            "dependencies": {"express": "^4.0.0", "pg": "^8.0.0"}
-        }''')
-        (tmp_path / "LICENSE").write_text(
-            "MIT License\n"
-            "Copyright (c) 2024 Test Project\n"
-            "Permission is hereby granted, free of charge, to any person obtaining a copy\n"
-        )
-
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.EMBEDDING)
-
-        # LICENSE content should be absent from embedding output
-        assert "Permission is hereby granted" not in result
-        # package.json content should be present
-        assert "package.json" in result or "test-project" in result or "express" in result
-
-    @pytest.mark.skipif(
-        not _has_sentence_transformers(),
-        reason="sentence-transformers not installed (1GB+ torch dependency)"
-    )
-    def test_embedding_mode_provides_context(self, tmp_path: Path) -> None:
-        """Embedding mode provides context lines around selected lines."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
-
-        # Create a package.json with a nested dependency
-        (tmp_path / "package.json").write_text('''{
-  "name": "context-test",
-  "dependencies": {
-    "pg": "^8.0.0",
-    "express": "^4.0.0"
-  }
-}''')
-
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.EMBEDDING)
-
-        # Should include the selected line marker (>)
-        assert ">" in result
-
-        # If pg is selected, "dependencies" context should be nearby
-        # The context mechanism includes surrounding lines
-        lines = result.split("\n")
-        has_context = any("dependencies" in ln for ln in lines)
-        has_selection = any(">" in ln for ln in lines)
-        assert has_selection, "Should have selected line markers"
-
-    @pytest.mark.skipif(
-        not _has_sentence_transformers(),
-        reason="sentence-transformers not installed (1GB+ torch dependency)"
-    )
-    def test_embedding_mode_multi_file_overflow(self, tmp_path: Path) -> None:
-        """Embedding mode handles overflow with multiple files (diversity mechanism)."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
-
-        # Create multiple config files to trigger multi-file overflow handling
-        # Package.json with lots of content
-        (tmp_path / "package.json").write_text("""{
-  "name": "multi-file-test",
-  "version": "2.0.0",
-  "description": "Testing multi-file config extraction with many dependencies",
-  "license": "MIT",
-  "dependencies": {
-    "express": "^4.0.0",
-    "lodash": "^4.0.0",
-    "axios": "^1.0.0",
-    "pg": "^8.0.0",
-    "redis": "^4.0.0"
-  },
-  "devDependencies": {
-    "typescript": "^5.0.0",
-    "jest": "^29.0.0",
-    "eslint": "^8.0.0"
-  }
-}""")
-
-        # Pyproject.toml as second config file
-        (tmp_path / "pyproject.toml").write_text("""[project]
-name = "multi-file-test"
-version = "2.0.0"
-description = "Testing multi-file extraction with Python config"
-dependencies = [
-    "flask>=2.0.0",
-    "sqlalchemy>=2.0.0",
-    "redis>=4.0.0",
-    "celery>=5.0.0"
-]
-
-[project.optional-dependencies]
-dev = [
-    "pytest>=7.0.0",
-    "mypy>=1.0.0"
-]
-""")
-
-        # Docker Compose as third config file
-        (tmp_path / "docker-compose.yml").write_text("""version: '3.8'
-services:
-  app:
-    build: .
-    ports:
-      - "8080:8080"
-    environment:
-      - DATABASE_URL=postgres://localhost:5432/mydb
-      - REDIS_URL=redis://localhost:6379
-  postgres:
-    image: postgres:15
-    environment:
-      POSTGRES_PASSWORD: secret
-  redis:
-    image: redis:7
-""")
-
-        # Extract with embedding mode - should handle multi-file overflow
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.EMBEDDING)
-
-        # Should include content from multiple files
-        assert len(result) > 0
-        # Should have file headers for multiple sources
-        lines = result.split("\n")
-        file_headers = [ln for ln in lines if ln.startswith("[") and ln.endswith("]")]
-        # At least 2 files should be represented
-        assert len(file_headers) >= 2, (
-            f"Expected at least 2 file headers, got {len(file_headers)}: {file_headers}"
-        )
-
-    @pytest.mark.skipif(
-        not _has_sentence_transformers(),
-        reason="sentence-transformers not installed (1GB+ torch dependency)"
-    )
-    def test_embedding_mode_no_overlapping_chunks(self, tmp_path: Path) -> None:
-        """Adjacent high-scoring lines should not produce duplicate text."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
-
-        # Create config with adjacent lines that would all score high
-        (tmp_path / "package.json").write_text("""{
-  "name": "overlap-test",
-  "version": "1.0.0",
-  "description": "Testing overlap dedup",
-  "license": "MIT",
-  "dependencies": {
-    "express": "^4.0.0",
-    "pg": "^8.0.0",
-    "redis": "^4.0.0"
-  }
-}""")
-
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.EMBEDDING)
-        lines = result.split("\n")
-        # Extract actual content lines (strip markers and whitespace)
-        content_lines = [
-            ln.lstrip(" >~").strip() for ln in lines
-            if ln.strip() and not ln.startswith("[")
-        ]
-        # No exact duplicate content lines
-        assert len(content_lines) == len(set(content_lines)), (
-            f"Found duplicate lines: {content_lines}"
-        )
-
-    @pytest.mark.skipif(
-        not _has_sentence_transformers(),
-        reason="sentence-transformers not installed (1GB+ torch dependency)"
-    )
-    def test_hybrid_mode_combines_both(self, tmp_path: Path) -> None:
-        """Hybrid mode uses heuristics first, then embeddings for remaining."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
-
-        (tmp_path / "package.json").write_text('''{
-            "name": "hybrid-test",
-            "version": "1.0.0",
-            "license": "MIT",
-            "description": "A complex app using PostgreSQL and Redis",
-            "dependencies": {
-                "pg": "^8.0.0",
-                "redis": "^4.0.0",
-                "express": "^4.0.0"
-            },
-            "devDependencies": {
-                "typescript": "^5.0.0"
-            }
-        }''')
-
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HYBRID)
-
-        # Heuristics should extract known fields
-        assert "name: hybrid-test" in result
-        assert "version: 1.0.0" in result
-        assert "license: MIT" in result
-
-        # Known interesting deps should be included
-        assert "pg" in result
-        assert "typescript" in result
-
-    def test_heuristic_is_default_mode(self, tmp_path: Path) -> None:
-        """Heuristic is the default mode when not specified."""
+    def test_a_manifest_two_scans_find_is_described_once(self, tmp_path: Path) -> None:
+        """``server`` is in CONFIG_SUBDIRS and ``*/package.json`` matches it too."""
         from hypergumbo_core.sketch import _extract_config_info
 
-        (tmp_path / "package.json").write_text('{"name": "test", "version": "1.0.0"}')
-
-        # Call without mode parameter - should use heuristic by default
-        result = _extract_config_info(tmp_path)
-
-        assert "name: test" in result
-        assert "version: 1.0.0" in result
-
-    def test_generate_sketch_with_config_mode(self, tmp_path: Path) -> None:
-        """generate_sketch accepts config_extraction_mode parameter."""
-        from hypergumbo_core.sketch import ConfigExtractionMode
-
-        (tmp_path / "package.json").write_text('''{
-            "name": "sketch-test",
-            "version": "1.0.0",
-            "dependencies": {"express": "^4.0.0"}
-        }''')
-        (tmp_path / "app.js").write_text("console.log('hello');\n")
-
-        sketch = generate_sketch(
-            tmp_path,
-            max_tokens=500,
-            config_extraction_mode=ConfigExtractionMode.HEURISTIC
-        )
-
-        assert "## Configuration" in sketch
-        assert "sketch-test" in sketch
-
-    def test_no_config_files_returns_empty(self, tmp_path: Path) -> None:
-        """Returns empty string when no config files found."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
-
-        (tmp_path / "app.py").write_text("print('hello')\n")
-
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
-
-        assert result == ""
-
-    def test_invalid_json_handled_gracefully(self, tmp_path: Path) -> None:
-        """Handles invalid JSON in package.json gracefully."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
-
-        (tmp_path / "package.json").write_text("{ invalid json }")
-
-        # Should not raise, just return empty or partial result
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
-
-        assert isinstance(result, str)
-
-    def test_pom_xml_extraction(self, tmp_path: Path) -> None:
-        """Extracts Maven coordinates from pom.xml."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
-
-        (tmp_path / "pom.xml").write_text('''<?xml version="1.0"?>
-<project>
-    <groupId>com.example</groupId>
-    <artifactId>my-app</artifactId>
-    <version>1.0-SNAPSHOT</version>
-    <packaging>jar</packaging>
-</project>
-''')
-
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
-
-        assert "groupId: com.example" in result
-        assert "artifactId: my-app" in result
-        assert "version: 1.0-SNAPSHOT" in result
-
-    def test_collect_config_content_excludes_license(self, tmp_path: Path) -> None:
-        """_collect_config_content does not include LICENSE file content."""
-        from hypergumbo_core.sketch import _collect_config_content
-
-        (tmp_path / "package.json").write_text('{"name": "test"}')
-        (tmp_path / "LICENSE").write_text("MIT License\nCopyright (c) 2024")
-
-        result, _seen = _collect_config_content(tmp_path)
-        sources = [name for name, _content in result]
-        assert "LICENSE" not in sources
-        assert any("package.json" in s for s in sources)
-
-    def test_monorepo_nested_config_discovery(self, tmp_path: Path) -> None:
-        """Monorepo manifests at depth 1-2 are discovered."""
-        from hypergumbo_core.sketch import _collect_config_content
-
-        # Create monorepo structure
-        (tmp_path / "packages" / "core").mkdir(parents=True)
-        (tmp_path / "packages" / "core" / "pyproject.toml").write_text(
-            '[project]\nname = "core"'
-        )
-        (tmp_path / "services" / "api").mkdir(parents=True)
-        (tmp_path / "services" / "api" / "package.json").write_text(
-            '{"name": "api"}'
-        )
-
-        result, _seen = _collect_config_content(tmp_path)
-        sources = [name for name, _content in result]
-        assert "packages/core/pyproject.toml" in sources
-        assert "services/api/package.json" in sources
-
-    def test_monorepo_deduplicates_config_subdirs(self, tmp_path: Path) -> None:
-        """Monorepo discovery does not duplicate files already found via CONFIG_SUBDIRS."""
-        from hypergumbo_core.sketch import _collect_config_content
-
-        # 'server' is in CONFIG_SUBDIRS, so server/package.json is found by both
-        # the CONFIG_SUBDIRS loop AND the monorepo glob (*/package.json)
         (tmp_path / "server").mkdir()
-        (tmp_path / "server" / "package.json").write_text('{"name": "server"}')
-
-        result, _seen = _collect_config_content(tmp_path)
-        sources = [name for name, _content in result]
-        # Should appear exactly once, not duplicated
-        server_entries = [s for s in sources if "server" in s and "package.json" in s]
-        assert len(server_entries) == 1
-
-    def test_monorepo_excludes_node_modules(self, tmp_path: Path) -> None:
-        """node_modules package.json files are not discovered."""
-        from hypergumbo_core.sketch import _collect_config_content
-
-        (tmp_path / "node_modules" / "pkg").mkdir(parents=True)
-        (tmp_path / "node_modules" / "pkg" / "package.json").write_text(
-            '{"name": "pkg"}'
-        )
-        # A real package should be found
-        (tmp_path / "packages" / "ui").mkdir(parents=True)
-        (tmp_path / "packages" / "ui" / "package.json").write_text(
-            '{"name": "ui"}'
-        )
-
-        result, _seen = _collect_config_content(tmp_path)
-        sources = [name for name, _content in result]
-        assert not any("node_modules" in s for s in sources)
-        assert "packages/ui/package.json" in sources
-
-    def test_config_excludes_docs_directory(self, tmp_path: Path) -> None:
-        """Files under docs/ are excluded from config candidates."""
-        from hypergumbo_core.sketch import _is_config_excluded_path
-
-        assert _is_config_excluded_path("docs/schema.json") is True
-        assert _is_config_excluded_path("doc/config.yml") is True
-        assert _is_config_excluded_path("tests/fixtures/config.json") is True
-        # Root-level config files should not be excluded
-        assert _is_config_excluded_path("config.json") is False
-        assert _is_config_excluded_path("pyproject.toml") is False
-
-    def test_config_excludes_schema_json(self, tmp_path: Path) -> None:
-        """schema.json is excluded regardless of directory."""
-        from hypergumbo_core.sketch import _is_config_excluded_path
-
-        assert _is_config_excluded_path("schema.json") is True
-        assert _is_config_excluded_path("api/schema.json") is True
-        # Other JSON files are not excluded by name
-        assert _is_config_excluded_path("config.json") is False
-
-
-class TestCrossFileDedup:
-    """Tests for cross-file deduplication in embedding-based config extraction."""
-
-    @pytest.mark.skipif(
-        not _has_sentence_transformers(),
-        reason="sentence-transformers not installed (1GB+ torch dependency)"
-    )
-    def test_cross_file_dedup_identical_content(self, tmp_path: Path) -> None:
-        """Identical build-system stanzas across monorepo packages collapse to one."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
-
-        identical_build = '[build-system]\nrequires = ["hatchling>=1.24"]\nbuild-backend = "hatchling.build"'
-
-        # Three monorepo packages with identical build-system but different names
-        for pkg in ("core", "utils", "cli"):
-            pkg_dir = tmp_path / "packages" / pkg
-            pkg_dir.mkdir(parents=True)
-            (pkg_dir / "pyproject.toml").write_text(
-                f'[project]\nname = "myapp-{pkg}"\nversion = "1.0.0"\n'
-                f'description = "The {pkg} package for myapp"\n\n'
-                f'{identical_build}\n'
-            )
-
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.EMBEDDING)
-
-        # The identical build-system line should appear at most once
-        count = result.count('requires = ["hatchling>=1.24"]')
-        assert count <= 1, (
-            f"Expected build-system line at most once, found {count} times:\n{result}"
-        )
-
-    @pytest.mark.skipif(
-        not _has_sentence_transformers(),
-        reason="sentence-transformers not installed (1GB+ torch dependency)"
-    )
-    def test_cross_file_dedup_preserves_unique(self, tmp_path: Path) -> None:
-        """Different config content across files is preserved despite dedup."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
-
-        # Two packages with genuinely different content
-        pkg_a = tmp_path / "packages" / "api"
-        pkg_a.mkdir(parents=True)
-        (pkg_a / "pyproject.toml").write_text(
-            '[project]\nname = "myapp-api"\nversion = "2.0.0"\n'
-            'description = "REST API server using Flask and PostgreSQL"\n'
-            'dependencies = ["flask>=3.0", "psycopg2>=2.9"]\n'
-        )
-
-        pkg_b = tmp_path / "packages" / "ml"
-        pkg_b.mkdir(parents=True)
-        (pkg_b / "pyproject.toml").write_text(
-            '[project]\nname = "myapp-ml"\nversion = "0.5.0"\n'
-            'description = "Machine learning pipeline using PyTorch"\n'
-            'dependencies = ["torch>=2.0", "transformers>=4.30"]\n'
-        )
-
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.EMBEDDING)
-
-        # Both packages' unique content should be represented
-        has_api = "flask" in result.lower() or "myapp-api" in result
-        has_ml = "torch" in result.lower() or "myapp-ml" in result
-        assert has_api and has_ml, (
-            f"Expected content from both packages. API present: {has_api}, "
-            f"ML present: {has_ml}.\nResult:\n{result}"
-        )
-
-    def test_cross_file_sim_threshold_value(self) -> None:
-        """_CROSS_FILE_SIM_THRESHOLD is set high enough for near-identical text only."""
-        from hypergumbo_core.sketch import _CROSS_FILE_SIM_THRESHOLD
-
-        # Must be in (0.9, 1.0) — high enough to avoid false positives
-        assert 0.9 < _CROSS_FILE_SIM_THRESHOLD <= 1.0
-
-
-class TestNegativePatterns:
-    """Tests for negative probe patterns that reduce false positives."""
-
-    def test_negative_patterns_exist(self) -> None:
-        """NEGATIVE_PATTERNS is a non-empty list of valid strings."""
-        from hypergumbo_core.sketch_embeddings import NEGATIVE_PATTERNS
-
-        assert len(NEGATIVE_PATTERNS) > 0
-        assert all(isinstance(p, str) and len(p) > 10 for p in NEGATIVE_PATTERNS)
-
-    @pytest.mark.skipif(
-        not _has_sentence_transformers(),
-        reason="sentence-transformers not installed (1GB+ torch dependency)"
-    )
-    def test_negative_probes_reduce_schema_score(self, tmp_path: Path) -> None:
-        """Schema definitions should score lower than real config content."""
-        from hypergumbo_core.sketch import _extract_config_info, ConfigExtractionMode
-
-        # Create a real config and a schema definition file
-        (tmp_path / "package.json").write_text("""{
-  "name": "negative-probe-test",
-  "version": "1.0.0",
-  "dependencies": {
-    "express": "^4.0.0",
-    "pg": "^8.0.0"
-  }
-}""")
-        (tmp_path / "schema.json").write_text("""{
-  "type": "object",
-  "required": ["name", "version"],
-  "properties": {
-    "name": {"type": "string", "description": "Package name"},
-    "version": {"type": "string", "description": "Version number"},
-    "license": {"type": "string", "description": "License identifier"}
-  }
-}""")
-
-        result = _extract_config_info(tmp_path, mode=ConfigExtractionMode.EMBEDDING)
-
-        # Real config should be present
-        assert "package.json" in result or "express" in result
-        # Schema definitions should not dominate (schema.json excluded by name)
-        assert "schema.json" not in result
-
-
-class TestLowQualityChunk:
-    """Tests for the _is_low_quality_chunk content quality filter."""
-
-    def test_high_punctuation_rejected(self) -> None:
-        """Chunks with mostly punctuation are rejected."""
-        from hypergumbo_core.sketch import _is_low_quality_chunk
-
-        # Short but all punctuation — caught by alnum < 20
-        assert _is_low_quality_chunk("==============================") is True
-        assert _is_low_quality_chunk("}, }, }, }, }, }") is True
-        # 20 alnum chars in 55 total → ratio 0.36 < 0.4 → rejected by punctuation check
-        punct_heavy = "abcdefghijklmnopqrst" + "!@#$%^&*(){}[]<>:;,./?-=_+~`" + "|\\'"
-        assert _is_low_quality_chunk(punct_heavy) is True
-
-    def test_short_meaningful_rejected(self) -> None:
-        """Chunks with very little meaningful text are rejected."""
-        from hypergumbo_core.sketch import _is_low_quality_chunk
-
-        assert _is_low_quality_chunk("---") is True
-        assert _is_low_quality_chunk("[") is True
-        assert _is_low_quality_chunk("  ") is True
-        assert _is_low_quality_chunk("") is True
-        # Whitespace-only after stripping
-        assert _is_low_quality_chunk("\t\t\t") is True
-
-    def test_normal_content_accepted(self) -> None:
-        """Normal config content passes the quality filter."""
-        from hypergumbo_core.sketch import _is_low_quality_chunk
-
-        assert _is_low_quality_chunk('"name": "my-awesome-project-name"') is False
-        assert _is_low_quality_chunk("dependencies = [flask, sqlalchemy, redis]") is False
-        assert _is_low_quality_chunk('version = "2.0.0" description = "A test project"') is False
-
-    def test_separator_lines_rejected(self) -> None:
-        """Chunks that are mostly separator lines are rejected."""
-        from hypergumbo_core.sketch import _is_low_quality_chunk
-
-        # Enough alnum chars to pass < 20, but separator lines dominate
-        assert _is_low_quality_chunk(
-            "abcdefghij1234567890\n===\n==="
-        ) is True
-        assert _is_low_quality_chunk("***\n***\n***") is True
-
-
-class TestLogScaledSampling:
-    """Tests for log-scaled sampling helper functions."""
-
-    def test_compute_log_sample_size_small_file(self) -> None:
-        """Small files return their full line count."""
-        from hypergumbo_core.sketch import _compute_log_sample_size
-
-        # File smaller than fleximax
-        assert _compute_log_sample_size(50, fleximax=100) == 50
-        assert _compute_log_sample_size(100, fleximax=100) == 100
-
-    def test_compute_log_sample_size_large_file(self) -> None:
-        """Large files use log-scaled formula."""
-        from hypergumbo_core.sketch import _compute_log_sample_size
-
-        # 1000 lines with fleximax=100: 100 + log10(1000) * 10 = 100 + 30 = 130
-        result = _compute_log_sample_size(1000, fleximax=100)
-        assert result == 130
-
-        # 10000 lines: 100 + log10(10000) * 10 = 100 + 40 = 140
-        result = _compute_log_sample_size(10000, fleximax=100)
-        assert result == 140
-
-    def test_compute_stride_small_file(self) -> None:
-        """Small files get stride 1 (sample all)."""
-        from hypergumbo_core.sketch import _compute_stride
-
-        assert _compute_stride(50, sample_size=100) == 1
-        assert _compute_stride(100, sample_size=100) == 1
-
-    def test_compute_stride_large_file(self) -> None:
-        """Large files get stride >= 4."""
-        from hypergumbo_core.sketch import _compute_stride
-
-        # 400 lines with sample_size=100 -> stride 4
-        assert _compute_stride(400, sample_size=100) == 4
-
-        # 800 lines with sample_size=100 -> stride 8
-        assert _compute_stride(800, sample_size=100) == 8
-
-        # 101 lines with sample_size=100 -> stride should be 4 minimum
-        assert _compute_stride(101, sample_size=100) == 4
-
-    def test_build_context_chunk_simple(self) -> None:
-        """Builds 3-line chunk with context."""
-        from hypergumbo_core.sketch import _build_context_chunk
-
-        lines = ["line0", "line1", "line2", "line3", "line4"]
-
-        # Center at index 2 should include lines 1, 2, 3
-        chunk = _build_context_chunk(lines, center_idx=2, max_chunk_chars=800)
-        assert "line1" in chunk
-        assert "line2" in chunk
-        assert "line3" in chunk
-
-    def test_build_context_chunk_at_start(self) -> None:
-        """Chunk at start of file only includes available context."""
-        from hypergumbo_core.sketch import _build_context_chunk
-
-        lines = ["line0", "line1", "line2"]
-
-        # Center at index 0 should include lines 0, 1
-        chunk = _build_context_chunk(lines, center_idx=0, max_chunk_chars=800)
-        assert "line0" in chunk
-        assert "line1" in chunk
-
-    def test_build_context_chunk_at_end(self) -> None:
-        """Chunk at end of file only includes available context."""
-        from hypergumbo_core.sketch import _build_context_chunk
-
-        lines = ["line0", "line1", "line2"]
-
-        # Center at index 2 should include lines 1, 2
-        chunk = _build_context_chunk(lines, center_idx=2, max_chunk_chars=800)
-        assert "line1" in chunk
-        assert "line2" in chunk
-
-    def test_build_context_chunk_word_subsampling(self) -> None:
-        """Long chunks get word-level subsampling with ellipsis."""
-        from hypergumbo_core.sketch import _build_context_chunk
-
-        # Create lines that together exceed max_chunk_chars
-        long_line = "word " * 200  # 1000+ chars
-        lines = ["before", long_line, "after"]
-
-        chunk = _build_context_chunk(lines, center_idx=1, max_chunk_chars=200)
-
-        # Should contain ellipsis indicating subsampling
-        assert " ... " in chunk
-        # Should be truncated to max_chunk_chars
-        assert len(chunk) <= 200
-
-    def test_build_context_chunk_truncation(self) -> None:
-        """Chunks that exceed max_chars but have few words get truncated."""
-        from hypergumbo_core.sketch import _build_context_chunk
-
-        # Create a line with few but very long words
-        long_word = "x" * 300
-        lines = ["before", long_word, "after"]
-
-        chunk = _build_context_chunk(
-            lines, center_idx=1, max_chunk_chars=200, fleximax_words=50
-        )
-
-        # Should be truncated
-        assert len(chunk) <= 200
-
-    def test_min_chunk_chars_expands_forward(self) -> None:
-        """Minimum chunk size causes expansion forward."""
-        from hypergumbo_core.sketch import _build_context_chunk
-
-        # Short heading followed by longer content
-        lines = [
-            "",
-            "Preamble",
-            "",
-            "The first paragraph of actual content.",
-            "The second paragraph continues here.",
-        ]
-
-        # Without min_chunk_chars, we'd get just "Preamble"
-        chunk_no_min = _build_context_chunk(lines, center_idx=1, max_chunk_chars=800)
-        assert chunk_no_min == "Preamble"
-
-        # With min_chunk_chars=80, should expand forward
-        chunk_with_min = _build_context_chunk(
-            lines, center_idx=1, max_chunk_chars=800, min_chunk_chars=80
-        )
-        assert len(chunk_with_min) >= 80
-        assert "Preamble" in chunk_with_min
-        assert "The first paragraph" in chunk_with_min
-
-    def test_min_chunk_chars_stops_at_file_end(self) -> None:
-        """Expansion stops at end of file if minimum can't be reached."""
-        from hypergumbo_core.sketch import _build_context_chunk
-
-        # Short content that can't meet minimum
-        lines = ["Short", "text", "here"]
-
-        chunk = _build_context_chunk(
-            lines, center_idx=0, max_chunk_chars=800, min_chunk_chars=1000
-        )
-        # Should include all available content
-        assert "Short" in chunk
-        assert "text" in chunk
-        assert "here" in chunk
-        # But still be shorter than min because there's no more content
-        assert len(chunk) < 1000
-
-    def test_min_chunk_chars_skips_empty_lines(self) -> None:
-        """Empty lines are skipped during forward expansion."""
-        from hypergumbo_core.sketch import _build_context_chunk
-
-        lines = [
-            "Heading",
-            "",
-            "",
-            "",
-            "Content after many blank lines that we want to include.",
-        ]
-
-        chunk = _build_context_chunk(
-            lines, center_idx=0, max_chunk_chars=800, min_chunk_chars=50
-        )
-        assert "Heading" in chunk
-        assert "Content after many blank lines" in chunk
-
-    def test_min_chunk_chars_zero_no_expansion(self) -> None:
-        """min_chunk_chars=0 (default) doesn't trigger expansion."""
-        from hypergumbo_core.sketch import _build_context_chunk
-
-        lines = ["A", "B", "C", "D", "E"]
-
-        # With min_chunk_chars=0, just get normal 3-line context
-        chunk = _build_context_chunk(lines, center_idx=1, max_chunk_chars=800)
-        assert chunk == "A B C"  # lines 0, 1, 2
-
-        # Explicitly pass 0
-        chunk_explicit = _build_context_chunk(
-            lines, center_idx=1, max_chunk_chars=800, min_chunk_chars=0
-        )
-        assert chunk_explicit == "A B C"
-
+        (tmp_path / "server" / "package.json").write_text('{"name": "acme-server"}')
+        assert _extract_config_info(tmp_path).count("acme-server") == 1
 
 class TestAnalyzeTestFiles:
     """Tests for _analyze_test_files: test-file count, LOC and framework detection."""
@@ -8918,11 +8006,11 @@ class TestCachedResults:
         cached_path = mock_cache / "hypergumbo.results.json"
         cached_path.write_text(json.dumps(cached_results))
 
-        # Mock _get_results_cache_dir in sketch_embeddings module
+        # Mock _get_results_cache_dir in repo_cache module
         # (this is where it gets imported from in generate_sketch)
-        import hypergumbo_core.sketch_embeddings as sketch_embeddings_module
+        import hypergumbo_core.repo_cache as repo_cache_module
         monkeypatch.setattr(
-            sketch_embeddings_module,
+            repo_cache_module,
             "_get_results_cache_dir",
             lambda repo_root, **_kw: mock_cache,
         )
@@ -9584,7 +8672,7 @@ class TestRepoFingerprint:
 
     def test_fingerprint_git_repo(self, tmp_path: Path) -> None:
         """Git repos use remote URL + first commit for fingerprint."""
-        from hypergumbo_core.sketch_embeddings import _get_repo_fingerprint
+        from hypergumbo_core.repo_cache import _get_repo_fingerprint
 
         # Create a git repo with a commit
         self._init_git_repo(tmp_path)
@@ -9601,7 +8689,7 @@ class TestRepoFingerprint:
 
     def test_fingerprint_non_git_dir(self, tmp_path: Path) -> None:
         """Non-git directories use path hash for fingerprint."""
-        from hypergumbo_core.sketch_embeddings import _get_repo_fingerprint
+        from hypergumbo_core.repo_cache import _get_repo_fingerprint
 
         fingerprint = _get_repo_fingerprint(tmp_path)
 
@@ -9615,7 +8703,7 @@ class TestRepoFingerprint:
 
     def test_fingerprint_different_dirs_differ(self, tmp_path: Path) -> None:
         """Different directories have different fingerprints."""
-        from hypergumbo_core.sketch_embeddings import _get_repo_fingerprint
+        from hypergumbo_core.repo_cache import _get_repo_fingerprint
 
         dir1 = tmp_path / "dir1"
         dir2 = tmp_path / "dir2"
@@ -9629,7 +8717,7 @@ class TestRepoFingerprint:
 
     def test_xdg_cache_base_default(self, tmp_path: Path, monkeypatch) -> None:
         """XDG cache base defaults to ~/.cache/hypergumbo."""
-        from hypergumbo_core.sketch_embeddings import _get_xdg_cache_base
+        from hypergumbo_core.repo_cache import _get_xdg_cache_base
 
         # Clear XDG_CACHE_HOME to test default
         monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
@@ -9640,7 +8728,7 @@ class TestRepoFingerprint:
 
     def test_xdg_cache_base_respects_env(self, tmp_path: Path, monkeypatch) -> None:
         """XDG cache base respects XDG_CACHE_HOME environment variable."""
-        from hypergumbo_core.sketch_embeddings import _get_xdg_cache_base
+        from hypergumbo_core.repo_cache import _get_xdg_cache_base
 
         custom_cache = tmp_path / "custom_cache"
         monkeypatch.setenv("XDG_CACHE_HOME", str(custom_cache))
@@ -9653,7 +8741,7 @@ class TestRepoFingerprint:
         self, tmp_path: Path, monkeypatch
     ) -> None:
         """State hash changes when files are modified."""
-        from hypergumbo_core.sketch_embeddings import _get_repo_state_hash
+        from hypergumbo_core.repo_cache import _get_repo_state_hash
 
         self._init_git_repo(tmp_path)
 
@@ -9682,7 +8770,7 @@ class TestRepoFingerprint:
         change, which would mean a cold run every time a user touched a
         README. This pins the other side.
         """
-        from hypergumbo_core.sketch_embeddings import _get_repo_state_hash
+        from hypergumbo_core.repo_cache import _get_repo_state_hash
 
         self._init_git_repo(tmp_path)
         hash1 = _get_repo_state_hash(tmp_path)
@@ -9691,7 +8779,7 @@ class TestRepoFingerprint:
 
     def test_state_hash_stable_without_changes(self, tmp_path: Path) -> None:
         """State hash is stable when no changes are made."""
-        from hypergumbo_core.sketch_embeddings import _get_repo_state_hash
+        from hypergumbo_core.repo_cache import _get_repo_state_hash
 
         self._init_git_repo(tmp_path)
 
@@ -9703,7 +8791,7 @@ class TestRepoFingerprint:
     def test_state_hash_non_git_uses_mtime(self, tmp_path: Path) -> None:
         """Non-git directories use file mtime for state hash."""
         import time
-        from hypergumbo_core.sketch_embeddings import _get_repo_state_hash
+        from hypergumbo_core.repo_cache import _get_repo_state_hash
 
         # Create a Python file (source file)
         (tmp_path / "main.py").write_text("print('hello')")
@@ -9721,7 +8809,7 @@ class TestRepoFingerprint:
 
     def test_results_cache_dir_per_state(self, tmp_path: Path, monkeypatch) -> None:
         """Results cache directory changes with repo state."""
-        from hypergumbo_core.sketch_embeddings import (
+        from hypergumbo_core.repo_cache import (
             _get_results_cache_dir,
             _get_repo_fingerprint,
         )
@@ -9753,7 +8841,7 @@ class TestRepoFingerprint:
         tree-sitter-only dir is the unsuffixed state hash, so existing
         tree-sitter-only cache entries stay reachable."""
         import hypergumbo_core.backend_selection as selection
-        from hypergumbo_core.sketch_embeddings import _get_results_cache_dir
+        from hypergumbo_core.repo_cache import _get_results_cache_dir
 
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg_cache"))
         self._init_git_repo(tmp_path)
@@ -9771,414 +8859,6 @@ class TestRepoFingerprint:
         assert len(state) == 16 and int(state, 16) >= 0  # the bare state hash
         assert two_arm.parent.name == f"{state}-rust_analyzer"
         assert tree_sitter_only.name == two_arm.name  # analyzer identity is code identity, unchanged
-
-
-class TestEmbeddingModelSingleton:
-    """_load_embedding_model caches the model after the first call."""
-
-    def test_returns_cached_model_on_second_call(self) -> None:
-        """Second call returns the same object without re-loading."""
-        from unittest.mock import patch, MagicMock
-        import hypergumbo_core.sketch_embeddings as mod
-
-        sentinel = MagicMock(name="fake_model")
-        mock_st_module = MagicMock()
-        mock_st_module.SentenceTransformer = MagicMock(return_value=sentinel)
-        original_cache = mod._cached_embedding_model
-        try:
-            mod._cached_embedding_model = None
-
-            with patch.dict("sys.modules", {"sentence_transformers": mock_st_module}):
-                first = mod._load_embedding_model()
-                second = mod._load_embedding_model()
-
-            assert first is sentinel
-            assert second is sentinel
-            # SentenceTransformer constructor called only once
-            assert mock_st_module.SentenceTransformer.call_count == 1
-        finally:
-            mod._cached_embedding_model = original_cache
-
-    def test_cache_hit_returns_immediately(self) -> None:
-        """When cache is populated, no imports or loading occur."""
-        import hypergumbo_core.sketch_embeddings as mod
-
-        sentinel = object()
-        original_cache = mod._cached_embedding_model
-        try:
-            mod._cached_embedding_model = sentinel
-            result = mod._load_embedding_model()
-            assert result is sentinel
-        finally:
-            mod._cached_embedding_model = original_cache
-
-
-class TestStModelOfflineFirst:
-    """Tests for _load_st_model_offline_first.
-
-    SentenceTransformer's constructor contacts HF Hub on every invocation
-    for a cache-freshness check. The wrapper here tries
-    ``local_files_only=True`` first to suppress the network call when the
-    model is already cached. On a cache miss it raises
-    ``EmbeddingsUnavailable`` and never retries with the network
-    (INV-gujus): the weights are fetched by ``install-embeddings``, not by
-    analysis, so ``hypergumbo .`` runs never hit HF Hub.
-    """
-
-    def test_offline_load_succeeds_on_first_try(self) -> None:
-        """When the model is cached, the local_files_only path is used
-        and the network-allowing path is never tried."""
-        from unittest.mock import MagicMock
-        from hypergumbo_core.sketch_embeddings import (
-            EMBEDDING_MODEL_REVISION,
-            _load_st_model_offline_first,
-        )
-
-        sentinel = object()
-        st_cls = MagicMock(return_value=sentinel)
-
-        result = _load_st_model_offline_first(st_cls, "model-name")
-        assert result is sentinel
-        # Exactly one call, with local_files_only=True.
-        assert st_cls.call_count == 1
-        st_cls.assert_called_once_with("model-name", revision=EMBEDDING_MODEL_REVISION, local_files_only=True)
-
-    def test_a_cache_miss_raises_without_a_network_attempt(self) -> None:
-        """INV-gujus: a local-only miss is the end. There is no second,
-        network-allowing construction, which would make the first sketch
-        download both models."""
-        from unittest.mock import MagicMock
-        from hypergumbo_core.sketch_embeddings import (
-            EmbeddingsUnavailable,
-            _load_st_model_offline_first,
-        )
-
-        st_cls = MagicMock(side_effect=[OSError("not in cache"), object()])
-        with pytest.raises(EmbeddingsUnavailable):
-            _load_st_model_offline_first(st_cls, "model-name")
-        assert st_cls.call_count == 1
-        assert st_cls.call_args_list[0].kwargs.get("local_files_only") is True
-
-    def test_passes_extra_kwargs_through(self) -> None:
-        """truncate_dim and similar SentenceTransformer kwargs propagate
-        through the offline-first wrapper with local_files_only."""
-        from unittest.mock import MagicMock
-        from hypergumbo_core.sketch_embeddings import (
-            EMBEDDING_MODEL_REVISION,
-            _load_st_model_offline_first,
-        )
-
-        st_cls = MagicMock(return_value=object())
-        _load_st_model_offline_first(st_cls, "m", truncate_dim=256)
-        st_cls.assert_called_once_with(
-            "m", revision=EMBEDDING_MODEL_REVISION, local_files_only=True, truncate_dim=256)
-
-    def test_a_value_error_cache_miss_is_also_unavailable(self) -> None:
-        """huggingface_hub raises ValueError variants in some cases too —
-        the broader ``(OSError, ValueError)`` clause covers both."""
-        from unittest.mock import MagicMock
-        from hypergumbo_core.sketch_embeddings import (
-            EmbeddingsUnavailable,
-            _load_st_model_offline_first,
-        )
-
-        st_cls = MagicMock(side_effect=[ValueError("bad cache"), object()])
-        with pytest.raises(EmbeddingsUnavailable):
-            _load_st_model_offline_first(st_cls, "m")
-        assert st_cls.call_count == 1
-
-    def test_cached_load_forces_hf_hub_offline(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The cached (offline-first) load runs with HF_HUB_OFFLINE=1 set.
-
-        ``local_files_only=True`` only suppresses the constructor's
-        freshness HEAD; the HF Hub metadata API, the xet daemon's
-        cache-freshness ping, and the transformers safetensors
-        auto-conversion BACKGROUND THREAD fired during encode() all still
-        reach huggingface.co otherwise — violating the
-        runtime-cli-no-network claim (INV-dasig). HF_HUB_OFFLINE=1 is the
-        only switch that hard-disables every HF Hub sub-API, so the
-        wrapper must set it before constructing the model and (on a
-        successful cached load) leave it set for the rest of the process.
-        """
-        import os
-        from hypergumbo_core.sketch_embeddings import (
-            _load_st_model_offline_first,
-        )
-
-        # The autouse cache-isolation fixture pins HF_HUB_OFFLINE=1; clear
-        # it so this test observes the wrapper setting it, not the ambient.
-        monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
-
-        seen = {}
-
-        def fake_st(name, **kwargs):
-            seen["offline_at_call"] = os.environ.get("HF_HUB_OFFLINE")
-            return object()
-
-        _load_st_model_offline_first(fake_st, "m")
-
-        assert seen["offline_at_call"] == "1", (
-            "cached model load must run under HF_HUB_OFFLINE=1 (INV-dasig)"
-        )
-        # Stays set after a successful cached load so encode()-time HF
-        # background threads cannot reach the network either.
-        assert os.environ.get("HF_HUB_OFFLINE") == "1"
-
-    def test_a_cache_miss_restores_prior_offline_state(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """On cache miss the wrapper restores the prior HF_HUB_OFFLINE
-        value before raising, so the setting it forced for the cached
-        attempt does not leak into the caller. There is no network-allowing
-        fallback (INV-gujus)."""
-        import os
-        from hypergumbo_core.sketch_embeddings import (
-            _load_st_model_offline_first,
-        )
-
-        # Prior state = unset (HF_HUB_OFFLINE absent).
-        monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
-
-        seen = []
-
-        def fake_st(name, **kwargs):
-            seen.append(os.environ.get("HF_HUB_OFFLINE"))
-            if kwargs.get("local_files_only"):
-                raise OSError("not cached")
-            return object()
-
-        from hypergumbo_core.sketch_embeddings import EmbeddingsUnavailable
-
-        with pytest.raises(EmbeddingsUnavailable):
-            _load_st_model_offline_first(fake_st, "m")
-
-        # Only the offline attempt ran; no download was tried.
-        assert seen == ["1"]
-        # Prior absent state is restored after the call.
-        assert os.environ.get("HF_HUB_OFFLINE") is None
-
-
-class TestHfOfflineBeforeImport:
-    """Force HF_HUB_OFFLINE BEFORE the first huggingface_hub import (INV-dasig).
-
-    huggingface_hub reads its offline switch into a module constant
-    (``huggingface_hub.constants.HF_HUB_OFFLINE``) at IMPORT time, NOT live
-    from ``os.environ`` — so setting the env var after ``from
-    sentence_transformers import ...`` is too late and the cached-model load
-    still hits the network. The guard here sets the env var before any HF
-    import, unconditionally: analysis never downloads a model (INV-gujus).
-    """
-
-    @staticmethod
-    def _make_fake_hf_cache(hf_home, model_names) -> None:
-        """Create a minimal HF Hub snapshot layout for each model name."""
-        from pathlib import Path
-        from hypergumbo_core.sketch_embeddings import EMBEDDING_MODEL_REVISION, EMBEDDING_MODEL_SHA256
-        for name in model_names:
-            snap = (
-                Path(hf_home) / "hub"
-                / ("models--" + name.replace("/", "--"))
-                / "snapshots" / EMBEDDING_MODEL_REVISION
-            )
-            snap.mkdir(parents=True, exist_ok=True)
-            for file_name in EMBEDDING_MODEL_SHA256:
-                (snap / file_name).write_text("{}")
-
-    def test_model_cached_probe_true_false(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """_hf_model_is_cached is a filesystem-only probe of the hub layout."""
-        from hypergumbo_core.sketch_embeddings import _hf_model_is_cached
-
-        monkeypatch.setenv("HF_HOME", str(tmp_path))
-        assert _hf_model_is_cached("microsoft/unixcoder-base") is False
-        self._make_fake_hf_cache(tmp_path, ["microsoft/unixcoder-base"])
-        assert _hf_model_is_cached("microsoft/unixcoder-base") is True
-
-    def test_empty_snapshot_dir_is_not_cached(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """An empty snapshots/ revision dir does not count as cached."""
-        from pathlib import Path
-        from hypergumbo_core.sketch_embeddings import EMBEDDING_MODEL_REVISION, _hf_model_is_cached
-
-        monkeypatch.setenv("HF_HOME", str(tmp_path))
-        (Path(tmp_path) / "hub" / "models--microsoft--unixcoder-base"
-         / "snapshots" / EMBEDDING_MODEL_REVISION).mkdir(parents=True)
-        assert _hf_model_is_cached("microsoft/unixcoder-base") is False
-
-    def test_ensure_offline_sets_env_when_all_cached(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from hypergumbo_core.sketch_embeddings import (
-            _ensure_hf_offline_for_cached_models,
-            _EMBEDDING_MODEL,
-        )
-
-        monkeypatch.setenv("HF_HOME", str(tmp_path))
-        monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
-        self._make_fake_hf_cache(tmp_path, [_EMBEDDING_MODEL])
-
-        assert _ensure_hf_offline_for_cached_models() is True
-        assert os.environ.get("HF_HUB_OFFLINE") == "1"
-
-    def test_ensure_offline_forces_offline_even_when_a_model_is_missing(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """INV-gujus: analysis never downloads, so a partial cache is no
-        reason to leave the HF Hub reachable."""
-        from hypergumbo_core.sketch_embeddings import (
-            _ensure_hf_offline_for_cached_models,
-            _EMBEDDING_MODEL,
-        )
-
-        monkeypatch.setenv("HF_HOME", str(tmp_path))
-        monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
-        self._make_fake_hf_cache(tmp_path, [_EMBEDDING_MODEL])  # only one of two
-
-        assert _ensure_hf_offline_for_cached_models() is True
-        assert os.environ.get("HF_HUB_OFFLINE") == "1"
-
-    def test_ensure_offline_respects_existing_env(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """An HF_HUB_OFFLINE the user or CI set to an offline value is kept."""
-        from hypergumbo_core.sketch_embeddings import (
-            _ensure_hf_offline_for_cached_models,
-        )
-
-        monkeypatch.setenv("HF_HOME", str(tmp_path))  # empty: nothing cached
-        monkeypatch.setenv("HF_HUB_OFFLINE", "1")
-        assert _ensure_hf_offline_for_cached_models() is True
-        assert os.environ.get("HF_HUB_OFFLINE") == "1"
-
-    @pytest.mark.parametrize("value", ["0", "false", "no", "off", "False", "y"])
-    def test_ensure_offline_overrides_a_value_that_leaves_the_hub_online(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch, value: str,
-    ) -> None:
-        """huggingface_hub reads only 1/ON/YES/TRUE as offline, so honouring
-        HF_HUB_OFFLINE=0 would leave a plain sketch contacting the hub despite
-        runtime-cli-no-network; the guard replaces such a value with 1."""
-        from hypergumbo_core.sketch_embeddings import (
-            _ensure_hf_offline_for_cached_models,
-        )
-
-        monkeypatch.setenv("HF_HOME", str(tmp_path))
-        monkeypatch.setenv("HF_HUB_OFFLINE", value)
-        assert _ensure_hf_offline_for_cached_models() is True
-        assert os.environ.get("HF_HUB_OFFLINE") == "1"
-
-    @pytest.mark.parametrize("value", ["1", "TRUE", "yes", "On"])
-    def test_ensure_offline_keeps_a_value_that_already_means_offline(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch, value: str,
-    ) -> None:
-        from hypergumbo_core.sketch_embeddings import (
-            _ensure_hf_offline_for_cached_models,
-        )
-
-        monkeypatch.setenv("HF_HOME", str(tmp_path))
-        monkeypatch.setenv("HF_HUB_OFFLINE", value)
-        assert _ensure_hf_offline_for_cached_models() is True
-        assert os.environ.get("HF_HUB_OFFLINE") == value
-
-    @pytest.mark.skipif(
-        importlib.util.find_spec("huggingface_hub") is None,
-        reason="huggingface_hub not installed (embeddings extra absent)",
-    )
-    def test_subprocess_import_time_constant_true_when_user_set_zero(
-        self, tmp_path
-    ) -> None:
-        """The library's own constant, in a fresh interpreter started with
-        HF_HUB_OFFLINE=0: the guard must win, or the hub stays reachable."""
-        import subprocess
-        import sys
-
-        code = (
-            "from hypergumbo_core.sketch_embeddings import "
-            "_ensure_hf_offline_for_cached_models as f\n"
-            "forced = f()\n"
-            "import huggingface_hub.constants as hc\n"
-            "print(f'{forced}|{hc.HF_HUB_OFFLINE}')\n"
-        )
-        env = dict(os.environ, HF_HUB_OFFLINE="0", HF_HOME=str(tmp_path))
-        out = subprocess.run(
-            [sys.executable, "-c", code],
-            capture_output=True, text=True, env=env, timeout=120,
-        )
-        assert out.returncode == 0, out.stderr
-        assert out.stdout.strip().endswith("True|True"), out.stdout
-
-    @pytest.mark.skipif(
-        importlib.util.find_spec("huggingface_hub") is None,
-        reason="huggingface_hub not installed (embeddings extra absent)",
-    )
-    def test_subprocess_import_time_constant_true_when_cached(
-        self, tmp_path
-    ) -> None:
-        """END-TO-END import-timing guard: in a FRESH interpreter with
-        HF_HUB_OFFLINE unset and all models cached, calling the guard before
-        importing huggingface_hub yields constants.HF_HUB_OFFLINE == True.
-
-        This must run in a subprocess: the pytest process already imported
-        huggingface_hub (under the conftest's HF_HUB_OFFLINE=1), so its module
-        constant is frozen and the in-process value cannot exercise the guard.
-        """
-        import subprocess
-        import sys
-        from hypergumbo_core.sketch_embeddings import (
-            _EMBEDDING_MODEL,
-        )
-
-        self._make_fake_hf_cache(tmp_path, [_EMBEDDING_MODEL])
-        code = (
-            "import os\n"
-            "os.environ.pop('HF_HUB_OFFLINE', None)\n"
-            "from hypergumbo_core.sketch_embeddings import "
-            "_ensure_hf_offline_for_cached_models as f\n"
-            "forced = f()\n"
-            "import huggingface_hub.constants as hc\n"
-            "print(f'{forced}|{hc.HF_HUB_OFFLINE}')\n"
-        )
-        env = {k: v for k, v in os.environ.items() if k != "HF_HUB_OFFLINE"}
-        env["HF_HOME"] = str(tmp_path)
-        out = subprocess.run(
-            [sys.executable, "-c", code],
-            capture_output=True, text=True, env=env, timeout=120,
-        )
-        assert out.returncode == 0, out.stderr
-        assert out.stdout.strip().endswith("True|True"), out.stdout
-
-    @pytest.mark.skipif(
-        importlib.util.find_spec("huggingface_hub") is None,
-        reason="huggingface_hub not installed (embeddings extra absent)",
-    )
-    def test_subprocess_import_time_constant_true_even_when_uncached(
-        self, tmp_path
-    ) -> None:
-        """INV-gujus: nothing cached is not a reason to leave the HF Hub
-        reachable at import time either -- analysis never downloads."""
-        import subprocess
-        import sys
-
-        code = (
-            "import os\n"
-            "os.environ.pop('HF_HUB_OFFLINE', None)\n"
-            "from hypergumbo_core.sketch_embeddings import "
-            "_ensure_hf_offline_for_cached_models as f\n"
-            "forced = f()\n"
-            "import huggingface_hub.constants as hc\n"
-            "print(f'{forced}|{hc.HF_HUB_OFFLINE}')\n"
-        )
-        env = {k: v for k, v in os.environ.items() if k != "HF_HUB_OFFLINE"}
-        env["HF_HOME"] = str(tmp_path)  # empty → nothing cached
-        out = subprocess.run(
-            [sys.executable, "-c", code],
-            capture_output=True, text=True, env=env, timeout=120,
-        )
-        assert out.returncode == 0, out.stderr
-        assert out.stdout.strip().endswith("True|True"), out.stdout
 
 
 class TestConfigFilesNoLockFiles:
@@ -10217,163 +8897,6 @@ class TestConfigFilesNoLockFiles:
                 f"Lock files waste sketch token budget — the primary manifest "
                 f"already provides dependency information."
             )
-
-
-
-# WI-fumap: fallback warning when --config-extraction=embedding/hybrid
-# is requested but sentence-transformers is not installed.
-
-class TestConfigExtractionFallbackWarning:
-    """Embedding/hybrid modes must visibly degrade to heuristic when the
-    embedding stack is unavailable, instead of silently producing
-    heuristic-mode output (WI-fumap).
-    """
-
-    def _reset_warning_flag(self) -> None:
-        import hypergumbo_core.sketch as sk
-        sk._embedding_fallback_warned = False
-
-    def test_embedding_mode_warns_when_unavailable(
-        self, tmp_path, monkeypatch, capsys,
-    ) -> None:
-        from hypergumbo_core.sketch import (
-            _extract_config_info, ConfigExtractionMode,
-        )
-        import hypergumbo_core.sketch as sk
-        self._reset_warning_flag()
-        monkeypatch.setattr(sk, "_embedding_extraction_available", lambda: False)
-        (tmp_path / "package.json").write_text('{"name": "demo"}\n')
-
-        _extract_config_info(tmp_path, mode=ConfigExtractionMode.EMBEDDING)
-        _, err = capsys.readouterr()
-        assert "embedding" in err
-        assert "sentence-transformers" in err
-        assert "WI-fumap" in err
-
-    def test_hybrid_mode_warns_when_unavailable(
-        self, tmp_path, monkeypatch, capsys,
-    ) -> None:
-        from hypergumbo_core.sketch import (
-            _extract_config_info, ConfigExtractionMode,
-        )
-        import hypergumbo_core.sketch as sk
-        self._reset_warning_flag()
-        monkeypatch.setattr(sk, "_embedding_extraction_available", lambda: False)
-        (tmp_path / "package.json").write_text('{"name": "demo"}\n')
-
-        _extract_config_info(tmp_path, mode=ConfigExtractionMode.HYBRID)
-        _, err = capsys.readouterr()
-        assert "hybrid" in err
-        assert "sentence-transformers" in err
-
-    def test_heuristic_mode_does_not_warn(
-        self, tmp_path, monkeypatch, capsys,
-    ) -> None:
-        from hypergumbo_core.sketch import (
-            _extract_config_info, ConfigExtractionMode,
-        )
-        import hypergumbo_core.sketch as sk
-        self._reset_warning_flag()
-        monkeypatch.setattr(sk, "_embedding_extraction_available", lambda: False)
-        (tmp_path / "package.json").write_text('{"name": "demo"}\n')
-
-        _extract_config_info(tmp_path, mode=ConfigExtractionMode.HEURISTIC)
-        _, err = capsys.readouterr()
-        assert "WI-fumap" not in err
-
-    def test_warning_fires_only_once_per_process(
-        self, tmp_path, monkeypatch, capsys,
-    ) -> None:
-        from hypergumbo_core.sketch import (
-            _extract_config_info, ConfigExtractionMode,
-        )
-        import hypergumbo_core.sketch as sk
-        self._reset_warning_flag()
-        monkeypatch.setattr(sk, "_embedding_extraction_available", lambda: False)
-        (tmp_path / "package.json").write_text('{"name": "demo"}\n')
-
-        _extract_config_info(tmp_path, mode=ConfigExtractionMode.EMBEDDING)
-        _extract_config_info(tmp_path, mode=ConfigExtractionMode.HYBRID)
-        _, err = capsys.readouterr()
-        # Only one warning line should fire across both calls
-        assert err.count("WI-fumap") == 1
-
-    def test_no_warning_when_embedding_available(
-        self, tmp_path, monkeypatch, capsys,
-    ) -> None:
-        from hypergumbo_core.sketch import (
-            _extract_config_info, ConfigExtractionMode,
-        )
-        import hypergumbo_core.sketch as sk
-        self._reset_warning_flag()
-        # Pretend embedding stack IS available — no warning, even in
-        # embedding mode.  We don't actually invoke the real embedding
-        # path here; the dispatcher's pre-check is what matters.
-        monkeypatch.setattr(sk, "_embedding_extraction_available", lambda: True)
-        # Stub the embedding extractor so the test doesn't require the
-        # real model.
-        monkeypatch.setattr(
-            sk, "_extract_config_embedding",
-            lambda *a, **kw: ["dummy: line"],
-        )
-        (tmp_path / "package.json").write_text('{"name": "demo"}\n')
-
-        _extract_config_info(tmp_path, mode=ConfigExtractionMode.EMBEDDING)
-        _, err = capsys.readouterr()
-        assert "WI-fumap" not in err
-
-    def test_embedding_extraction_available_smoke(self) -> None:
-        """The helper itself returns a bool without raising."""
-        from hypergumbo_core.sketch import _embedding_extraction_available
-        result = _embedding_extraction_available()
-        assert isinstance(result, bool)
-
-    def test_embedding_extraction_available_true_branch(
-        self, monkeypatch,
-    ) -> None:
-        """When the import helper returns True the dispatcher reports
-        embeddings as available — exercises the success branch even
-        in CI where sentence-transformers may not be installed."""
-        import hypergumbo_core.sketch as sk
-        monkeypatch.setattr(sk, "_try_import_embedding_stack", lambda: True)
-        assert sk._embedding_extraction_available() is True
-
-    def test_embedding_extraction_available_false_branch(
-        self, monkeypatch,
-    ) -> None:
-        """And the False branch — exercises the import-failure path even
-        on dev machines where the stack IS installed."""
-        import hypergumbo_core.sketch as sk
-        monkeypatch.setattr(sk, "_try_import_embedding_stack", lambda: False)
-        assert sk._embedding_extraction_available() is False
-
-    def test_try_import_embedding_stack_succeeds_when_modules_present(
-        self, monkeypatch,
-    ) -> None:
-        """Force both required imports to resolve via ``sys.modules``
-        injection so the True branch is covered regardless of whether
-        the embedding stack is actually installed in the test
-        environment."""
-        import sys
-        import types
-        stub = types.ModuleType("hypergumbo_core.sketch_embeddings")
-        stub._load_embedding_model = lambda: None
-        monkeypatch.setitem(
-            sys.modules, "hypergumbo_core.sketch_embeddings", stub,
-        )
-        if "numpy" not in sys.modules:  # pragma: no cover - defensive
-            monkeypatch.setitem(
-                sys.modules, "numpy", types.ModuleType("numpy"),
-            )
-        from hypergumbo_core.sketch import _try_import_embedding_stack
-        assert _try_import_embedding_stack() is True
-
-    # The False-branch (ImportError path) is marked `# pragma: no cover -
-    # exercised only when embedding stack absent` in sketch.py and is
-    # naturally covered by CI environments without sentence-transformers
-    # installed. We do not try to mock-force it here because Python's
-    # import machinery short-circuits on cached sys.modules entries
-    # making the simulation brittle.
 
 
 def test_language_stats_count_own_code_only(tmp_path: Path) -> None:

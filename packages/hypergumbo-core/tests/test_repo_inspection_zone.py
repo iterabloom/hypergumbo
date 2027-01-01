@@ -90,7 +90,7 @@ class TestTheZoneIsDeclared:
 # in this repo, and a ClassVar annotation here would buy nothing.
 _SITES = {
     "repo_fingerprint.py": "repo_inspect_git",
-    "sketch_embeddings.py": "repo_inspect_git",
+    "repo_cache.py": "repo_inspect_git",
     "gitleaks.py": "repo_inspect_scan",
     "scip_typescript_install.py": "repo_inspect_probe",
     "scip_go_install.py": "repo_inspect_probe",

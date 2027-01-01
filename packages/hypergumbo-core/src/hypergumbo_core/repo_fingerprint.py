@@ -22,7 +22,7 @@ Two branches, selected by the presence of ``repo_root/.git``:
       contents change, not just when paths change. Keying on content
       rather than mtime is what makes this function the recommended
       replacement for the legacy
-      ``sketch_embeddings._get_repo_state_hash`` whose path:size:mtime
+      ``repo_cache._get_repo_state_hash`` whose path:size:mtime
       key picks up tracker ``.ops`` mtime jitter (INV-magul).
     * **This branch used to derive a "dirty file" set from ``git status
       --porcelain``. It no longer runs git status at all, for security

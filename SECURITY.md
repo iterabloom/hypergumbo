@@ -37,7 +37,7 @@ Families with no site in the tree today (adding one fails the gate until it is r
 
 ### Independent check: the observed I/O manifest
 
-Both checks above read the Python. ``scripts/io-manifest`` watches the process instead: at every release it runs the installed ``hypergumbo`` (the default package set, no extras) over the 6 repositories pinned in [`docs/io-manifest/corpus.txt`](docs/io-manifest/corpus.txt) (``full-stack-fastapi-template``, ``git-bug``, ``ripgrep``, ``okhttp``, ``postal``, ``crun``) under ``strace`` and reduces every write, delete, rename, ``execve`` and ``connect`` attempt — succeeded or not — to a zone line such as ``write <cache>/hypergumbo/...`` or ``exec git rev-parse HEAD``. The set is compared with [`docs/io-manifest/expected.txt`](docs/io-manifest/expected.txt), currently 19 lines; a new line fails the release, and two lines fail it whatever the expected file says: a write under the analysed repository (ADR-0047 ruling 9) and an ``AF_INET``/``AF_INET6`` connect. It is the only check that sees a launch or a write made by a dependency or a C extension. Its scope is exactly what it ran: ``sketch`` on the 6 repositories, ``survey`` and ``slice`` on ``full-stack-fastapi-template``, no ``install-*`` command, no backend, no embeddings, no tracker, no terminal. Reads are not recorded. [`docs/io-manifest/README.md`](docs/io-manifest/README.md) explains the tokens and what to do when a release fails against the file.
+Both checks above read the Python. ``scripts/io-manifest`` watches the process instead: at every release it runs the installed ``hypergumbo`` (the default package set, no extras) over the 6 repositories pinned in [`docs/io-manifest/corpus.txt`](docs/io-manifest/corpus.txt) (``full-stack-fastapi-template``, ``git-bug``, ``ripgrep``, ``okhttp``, ``postal``, ``crun``) under ``strace`` and reduces every write, delete, rename, ``execve`` and ``connect`` attempt — succeeded or not — to a zone line such as ``write <cache>/hypergumbo/...`` or ``exec git rev-parse HEAD``. The set is compared with [`docs/io-manifest/expected.txt`](docs/io-manifest/expected.txt), currently 19 lines; a new line fails the release, and two lines fail it whatever the expected file says: a write under the analysed repository (ADR-0047 ruling 9) and an ``AF_INET``/``AF_INET6`` connect. It is the only check that sees a launch or a write made by a dependency or a C extension. Its scope is exactly what it ran: ``sketch`` on the 6 repositories, ``survey`` and ``slice`` on ``full-stack-fastapi-template``, no ``install-*`` command, no backend, no tracker, no terminal. Reads are not recorded. [`docs/io-manifest/README.md`](docs/io-manifest/README.md) explains the tokens and what to do when a release fails against the file.
 
 **Read the claims below as CLAIMS UNDER TEST, not as assurances.** They state what each entry-point category is *intended* to do. What the analysis actually reports is:
 
@@ -46,7 +46,7 @@ Both checks above read the Python. ``scripts/io-manifest`` watches the process i
 | **violated** | 0 | the tool found flows contradicting the claim |
 | **inconclusive** | 0 | the analysis could not see enough to confirm |
 | **confirmed** | 0 | checked and held |
-| **confirmed_with_caveats** | 37 | held, but on the strength of an entry this repository supplied about itself |
+| **confirmed_with_caveats** | 34 | held, but on the strength of an entry this repository supplied about itself |
 
 A ``confirmed_with_caveats`` verdict is the qualified form of confirmed: the claim held everywhere the analysis could see, and every caveat names something it could NOT see — control leaving the process at a subprocess launch, a sanitizer this repository declared about itself and the tool takes on trust, a method the sink catalogue declares reached through a receiver whose type could not be determined, or the verdict's own closed-world SCOPE over the receivers that could be typed.
 
@@ -150,25 +150,6 @@ already has adds rust-analyzer where it keeps its components.
 
 **install-backend-no-dev-zone** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — install-backend does not transitively reach dev-zone code paths.
 
-### Entry-point category: ``install_embeddings_entry``
-
-Prohibited zones (claim: zero unsanitized reach):
-
-- ``dev_zone``
-- ``host_fs``
-- ``install_artifact``
-
-**install-embeddings-no-host-fs** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — install-embeddings does not write directly to arbitrary filesystem
-paths. The pip subprocess writes to site-packages on its own, and
-the Hugging Face library writes the model it downloads to its own
-cache ($HF_HOME, default ~/.cache/huggingface); hypergumbo's code
-does not write outside its wrappers.
-
-**install-embeddings-no-install-artifact** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — install-embeddings does not copy install artifacts to ~/.local/bin
-or similar (no install_artifact wrapper calls).
-
-**install-embeddings-no-dev-zone** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — install-embeddings does not transitively reach dev-zone code paths.
-
 ### Entry-point category: ``install_gitleaks_entry``
 
 Prohibited zones (claim: zero unsanitized reach):
@@ -226,12 +207,7 @@ overlaps that checkout). A forked analysis worker sends its result to
 its parent through worker_pipe_write (worker_pipe), which raises
 unless the descriptor is a pipe.
 
-**runtime-cli-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Runtime CLI subcommands do not initiate network sends. Embedding
-model weights are downloaded only by install-embeddings (and by
-add-extras when it installs embeddings); analysis loads them from
-the local cache only, and when they are absent it runs without
-embeddings rather than fetching them (INV-gujus). Installing the
-embeddings extra with pip installs the library, not the weights.
+**runtime-cli-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Runtime CLI subcommands do not initiate network sends.
 
 The one stated exception is the scip-java backend, and only when it
 is enabled (--backend scip-java, HYPERGUMBO_SCIP_JAVA=1, a
@@ -511,19 +487,18 @@ Each statement below was checked against the code on 2026-11-06.
 - Reads the files of the repository you point it at.
 - Writes only under `~/.cache/hypergumbo/` (`$XDG_CACHE_HOME/hypergumbo/` if set) and short-lived files in the system temp directory. It never writes into the repository it analyses unless you name an `-o` path inside it ([ADR-0047](docs/adr/0047-catalogue-scope-and-user-visible-homes.md) ruling 9). The one write outside the cache and temp is the offer in the last bullet of this list. One command writes more than the file you name: `survey --out X.json` also writes `X.4k.json`, `X.16k.json` and `X.64k.json` (the same map compacted to those token budgets) and a directory `X.slices/` holding one slice per detected route handler, all beside `X.json`. `--no-sketch-fan-out --no-handler-slices` suppresses them, so exactly one file is written.
 - Runs `git` read-only: `rev-parse HEAD`, `rev-list --max-parents=0 HEAD` and `config --get remote.origin.url` for cache keys and repository identity, `ls-tree HEAD` when file discovery checks for submodules and committed directories, and `check-ignore --no-index --stdin` (file names on stdin) to leave out files git ignores and does not track. With in-repo catalogues opted in, it also runs `ls-files -s --error-unmatch` and `ls-tree HEAD` on the catalogue files and compares their blob ids with the files' contents itself; it never runs `git status`, which would run the repository's clean filter. If they are installed, it also runs `gitleaks` to scan for secrets and `rust-analyzer --version`; the version check does not index anything. The other backends you have installed may be asked `--version` as well. scip-typescript, scip-python and scip-go are then used where the repository has their language; rust-analyzer and scip-java only after a yes.
-- Makes no network connection. With embeddings support installed, the sketch loads its model (`microsoft/unixcoder-base`) from `~/.cache/huggingface/` (or `$HF_HOME`) only. If it is not there, it runs without embeddings and says to run `hypergumbo install-embeddings`, which downloads it. `pip install 'hypergumbo[embeddings]'` installs the library but not the model. This relies on Hugging Face's offline mode, which hypergumbo turns on before the model library loads. If you have set `HF_HUB_OFFLINE` to a value that turns offline mode off (such as `0` or `false`), hypergumbo replaces it with `1` for that run.
+- Makes no network connection.
 - If a directory `~/hypergumbo` exists (for example, a clone of this repository), an interactive run asks once whether to write example config files into `~/hypergumbo/.hypergumbo-examples/`. It records your answer in `~/.local/state/hypergumbo/offers.json` (`$XDG_STATE_HOME/hypergumbo/` if set). It does not ask while the path you analysed is `~/hypergumbo`, lies inside it, or contains it.
 
 ### Commands that download, compile or run other programs
 
 The install commands run only when you invoke them. The backends are the last rows: the two that execute the repository's code never start without a yes from you, and the analysed repository cannot switch on any of the four listed.
 
-The commands that run pip (`install-backend`, `install-embeddings`, `uninstall-embeddings`, `build-grammars`, `add-extras`, `remove-extras`) start it as `python -m pip` with the interpreter hypergumbo itself runs under, in the filesystem root and not in the directory you type the command in. The same holds for the two checks they run as `python -c` (the model download and the import of each built grammar). Python puts the working directory first on its import path for both forms, so started in your directory, a `pip.py` there, or a folder named `hypergumbo_core` or `tree_sitter_lean`, would have run in place of the installed one. `install-rust-analyzer` and `uninstall-rust-analyzer` start rustup in the filesystem root too, so a `rust-toolchain.toml` in the directory you type them in is not read: the component is added to, or removed from, your default toolchain, the one hypergumbo's probe and its index run use.
+The commands that run pip (`install-backend`, `build-grammars`, `add-extras`, `remove-extras`) start it as `python -m pip` with the interpreter hypergumbo itself runs under, in the filesystem root and not in the directory you type the command in. The same holds for the check they run as `python -c` (the import of each built grammar). Python puts the working directory first on its import path for both forms, so started in your directory, a `pip.py` there, or a folder named `hypergumbo_core` or `tree_sitter_lean`, would have run in place of the installed one. `install-rust-analyzer` and `uninstall-rust-analyzer` start rustup in the filesystem root too, so a `rust-toolchain.toml` in the directory you type them in is not read: the component is added to, or removed from, your default toolchain, the one hypergumbo's probe and its index run use.
 
 | Command | What it does |
 |---|---|
 | `install-gitleaks` | Downloads gitleaks 8.30.0 from github.com into `~/.local/bin/`, refusing an archive whose SHA-256 differs from the one gitleaks published for that release. gitleaks publishes no signatures. |
-| `install-embeddings` | Runs `pip install sentence-transformers`, which pulls in PyTorch (about 2 GB), then downloads the embedding model from huggingface.co: one fixed revision, whose files are compared with SHA-256 values in the hypergumbo release before anything loads them. Analysis never downloads it. |
 | `install-backend NAME` | Installs a type-checker backend: its `hypergumbo-lang-*` package with pip, and its program. Programs go into `~/.local/share/hypergumbo/backends/` (`$XDG_DATA_HOME/hypergumbo/backends/` if set), with a private Node.js (nodejs.org), Go (go.dev), JDK (cdn.azul.com) or Rust toolchain (static.rust-lang.org) when you have no suitable one; your `PATH` and shell files are not changed. Every program downloaded is compared with a SHA-256 in the hypergumbo release: Node.js, Go, the JDK, the Coursier launcher, rustup's installer, the manifest of the one Rust release (rustup checks each component against its own copy, which is compared with the checked one before anything installed is started), and every jar of scip-java. The npm packages come from a shipped lockfile with a hash for each, installed with their install scripts turned off. scip-go is built from source with `go install`; every Go module of that build is compared with a hash in the release before the program is used. A hash shows that a file is the one this release was tested with; it does not show that file was good. Not pinned: what pip installs, and the rust-analyzer that your own rustup adds when you have one. It never runs `sudo`: if Rust would lack a C compiler, it shows the command for your system and asks. |
 | `install-rust-analyzer` | Runs `rustup component add rust-analyzer` for your default toolchain. |
 | `build-grammars` | Compiles three tree-sitter grammars (Lean, Wolfram, Circom) with your compiler, from C source that ships inside `hypergumbo-core`, through `pip install`, which can download build tools from PyPI. |

@@ -16,8 +16,6 @@ http.server.BaseHTTPRequestHandler	type	end_headers	http.server.BaseHTTPRequestH
 http.server.BaseHTTPRequestHandler	type	flush_headers	http.server.BaseHTTPRequestHandler	flush_headers
 http.server.BaseHTTPRequestHandler	type	handle_expect_100	http.server.BaseHTTPRequestHandler	handle_expect_100
 http.server.BaseHTTPRequestHandler	type	send_error	http.server.BaseHTTPRequestHandler	send_error
-huggingface_hub	nostub			
-huggingface_hub._snapshot_download	nostub			
 numpy	nostub			
 numpy._ArrayOrScalarCommon	nostub			
 numpy._core.multiarray	nostub			
@@ -31,9 +29,6 @@ rich.style.Style	nostub
 ruamel.yaml.comments	nostub			
 ruamel.yaml.main.YAML	nostub			
 ruamel.yaml.main.YAMLContextManager	nostub			
-sentence_transformers	nostub			
-sentence_transformers.sentence_transformer.model	nostub			
-sentence_transformers.sentence_transformer.model.SentenceTransformer	nostub			
 socket.socket	type	bind	_socket.socket	bind
 socket.socket	type	listen	_socket.socket	listen
 socket.socket	type	makefile	socket.socket	makefile

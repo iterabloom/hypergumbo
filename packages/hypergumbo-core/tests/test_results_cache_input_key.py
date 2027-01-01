@@ -53,7 +53,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> "dict[str, Path]":
 
 
 def _state_segment(repo: Path) -> str:
-    from hypergumbo_core.sketch_embeddings import _get_results_cache_dir
+    from hypergumbo_core.repo_cache import _get_results_cache_dir
 
     return _get_results_cache_dir(repo).parent.name
 

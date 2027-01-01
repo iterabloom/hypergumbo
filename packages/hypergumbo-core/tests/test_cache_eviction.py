@@ -950,7 +950,7 @@ def test_a_survey_keeps_the_entry_it_has_just_written(monkeypatch, tmp_path, cap
 
 
 def test_a_read_command_that_finds_no_survey_leaves_no_folder(monkeypatch, tmp_path):
-    from hypergumbo_core import sketch_embeddings
+    from hypergumbo_core import repo_cache
 
     cache = tmp_path / "cache"
     monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
@@ -959,5 +959,5 @@ def test_a_read_command_that_finds_no_survey_leaves_no_folder(monkeypatch, tmp_p
     (repo / "a.py").write_text("x = 1\n")
     assert cli._discover_input_file(repo) is None
     assert not list(cache.rglob("results"))
-    made = sketch_embeddings._get_results_cache_dir(repo)
-    assert made.is_dir() and made == sketch_embeddings._get_results_cache_dir(repo, create=False)
+    made = repo_cache._get_results_cache_dir(repo)
+    assert made.is_dir() and made == repo_cache._get_results_cache_dir(repo, create=False)

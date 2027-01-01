@@ -24,9 +24,9 @@ from ..safety_zones import (
 def _get_cache_base() -> Path:
     """Get the hypergumbo cache base directory.
 
-    Uses the same XDG-compliant path as sketch_embeddings.
+    Uses the same XDG-compliant path as repo_cache.
     """
-    from ..sketch_embeddings import _get_xdg_cache_base
+    from ..repo_cache import _get_xdg_cache_base
 
     return _get_xdg_cache_base()
 

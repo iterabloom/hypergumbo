@@ -266,35 +266,6 @@ class TestTheHelpersDirectly:
         assert absolute.docstring is None and relative.docstring is None
         assert other.docstring == "doc of c"
 
-    def test_monorepo_manifests_are_held_back_in_both_collectors(self, tmp_path: Path) -> None:
-        from hypergumbo_core.sketch import _collect_config_content, _extract_config_heuristic
-
-        _write(tmp_path / "packages/core/pyproject.toml",
-               '[project]\nname = "heldpkg"\nversion = "1.0.0"\n')
-        _write(tmp_path / "packages/web/pyproject.toml",
-               '[project]\nname = "keptpkg"\nversion = "1.0.0"\n')
-        held = frozenset({"packages/core/pyproject.toml"})
-        heuristic = "\n".join(_extract_config_heuristic(tmp_path, held))
-        assert "keptpkg" in heuristic and "heldpkg" not in heuristic
-        collected, _seen = _collect_config_content(tmp_path, held)
-        names = [name for name, _content in collected]
-        assert "packages/web/pyproject.toml" in names
-        assert "packages/core/pyproject.toml" not in names
-
-    def test_a_root_manifest_is_held_back_from_the_collected_configuration(
-        self, tmp_path: Path,
-    ) -> None:
-        """Asked of the collector itself: through a sketch, only a run with the
-        embedding libraries gets here."""
-        from hypergumbo_core.sketch import _collect_config_content
-
-        _write(tmp_path / "pyproject.toml", '[project]\nname = "x"\n')
-        _write(tmp_path / "go.mod", "module x\n")
-
-        content, _ = _collect_config_content(tmp_path, {"pyproject.toml"})
-
-        assert [name for name, _text in content] == ["go.mod"]
-
     def test_preselected_content_never_prints_a_held_back_file(self, tmp_path: Path) -> None:
         from hypergumbo_core.sketch import _format_additional_files
 
@@ -309,6 +280,17 @@ class TestTheHelpersDirectly:
         )
         assert "SENTINELPRESELECTED" not in section
         assert printed == [design]
+
+    def test_monorepo_manifests_are_held_back(self, tmp_path: Path) -> None:
+        from hypergumbo_core.sketch import _extract_config_heuristic
+
+        _write(tmp_path / "packages/core/pyproject.toml",
+               '[project]\nname = "heldpkg"\nversion = "1.0.0"\n')
+        _write(tmp_path / "packages/web/pyproject.toml",
+               '[project]\nname = "keptpkg"\nversion = "1.0.0"\n')
+        held = frozenset({"packages/core/pyproject.toml"})
+        heuristic = "\n".join(_extract_config_heuristic(tmp_path, held))
+        assert "keptpkg" in heuristic and "heldpkg" not in heuristic
 
 
 def _write_path(path: Path, text: str) -> Path:

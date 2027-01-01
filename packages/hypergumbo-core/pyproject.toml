@@ -50,9 +50,6 @@ dev = [
   "mypy~=2.1.0",
   "types-PyYAML~=6.0.12",
 ]
-embeddings = [
-  "sentence-transformers~=5.7",
-]
 
 [project.entry-points."hypergumbo.analyzers"]
 # Core analyzers are registered here (none for core package)
@@ -70,8 +67,6 @@ filterwarnings = [
 
 [tool.coverage.run]
 omit = [
-    "*/sketch_embeddings.py",
-    "*/_embedding_data.py",
     "*/__main__.py",
     # Auto-generated protobuf binding; regenerate via scripts/build-scip-proto
     "*/scip/_generated/scip_pb2.py",

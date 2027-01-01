@@ -303,40 +303,18 @@ pytest --cov=src --cov-fail-under=100
 SMART_TEST_ACTIVE=1 pytest -n auto --cov=src --cov-fail-under=100
 ```
 
-### Embedding Tests and sentence-transformers
-
-Some tests require `sentence-transformers` (which depends on PyTorch) for testing embedding-based features like `sketch_precomputed`.
-
-**CI behavior:** CI does **not** attempt to install sentence-transformers. It only checks if it's already available. If not installed, embedding-dependent tests are skipped. This keeps CI fast and avoids flaky installs on resource-constrained runners.
-
-**Local development:** To run embedding tests locally, install sentence-transformers:
-
-```bash
-pip install sentence-transformers
-```
-
-This works on most development machines where PyTorch wheels are available (Linux x86_64, macOS, Windows).
-
-**Test that requires embeddings:** `test_run_behavior_map_stores_sketch_precomputed` in `packages/hypergumbo-core/tests/test_cli_run_behavior_map.py` tests the `sketch_precomputed` feature which uses embeddings. Other tests pass `include_sketch_precomputed=False` to skip embedding-dependent code paths.
-
 ### Coverage Configuration
 
 We maintain 100% test coverage. Two coverage configurations exist:
 
 | Config | Used When | Omits |
 |--------|-----------|-------|
-| Default (`pyproject.toml`) | Local dev, CI with embeddings | Embedding-only modules |
-| `.coveragerc.no-embeddings` | CI without embeddings (Python 3.10 matrix) | Embedding-only modules + `_embedding_data.py` |
+| Default (`pyproject.toml`) | A machine with `onnxruntime` | Entry points and generated code |
+| `.coveragerc.no-embeddings` | One without it, CI included | The tracker's duplicate finder (`embeddings.py`) as well |
 
 **When to use `# pragma: no cover`:**
 
-1. **Embedding-only code paths** — Code that only executes when sentence-transformers is available:
-   ```python
-   if embeddings_dir:  # pragma: no cover - only when embeddings available
-       print(f"Embeddings cached: {embeddings_dir}")
-   ```
-
-2. **Python 3.11+ features** — CI tests on Python 3.10, so 3.11+ features aren't covered:
+1. **Python 3.11+ features** — CI tests on Python 3.10, so 3.11+ features aren't covered:
    ```python
    try:
        import tomllib  # pragma: no cover - Python 3.11+
@@ -345,7 +323,7 @@ We maintain 100% test coverage. Two coverage configurations exist:
        # fallback for Python 3.10
    ```
 
-3. **Optional dependencies** — Code paths using non-required packages:
+2. **Optional dependencies** — Code paths using non-required packages:
    ```python
    try:
        import tomli  # pragma: no cover - optional dependency
@@ -354,7 +332,7 @@ We maintain 100% test coverage. Two coverage configurations exist:
        data = None  # fallback
    ```
 
-**Release workflow note:** Multi-Python testing (3.10-3.13) and integration tests run nightly (`nightly.yml`), not during release. `release.yml` checks whether nightly already covered the release SHA — if so, it skips those jobs; otherwise they run post-publish as verification. The 3.10 jobs use `.coveragerc.no-embeddings` since sentence-transformers may not be available. If you add new embedding-related code, ensure it's either omitted or marked with pragma.
+**Release workflow note:** Multi-Python testing (3.10-3.13) and integration tests run nightly (`nightly.yml`), not during release. `release.yml` checks whether nightly already covered the release SHA — if so, it skips those jobs; otherwise they run post-publish as verification. The 3.10 jobs use `.coveragerc.no-embeddings` since `onnxruntime` may not be available.
 
 ---
 

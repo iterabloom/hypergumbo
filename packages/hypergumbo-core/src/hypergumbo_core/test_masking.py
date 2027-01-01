@@ -59,14 +59,14 @@ def find_latest_behavior_map(repo_root: Path) -> Path | None:
     legacy alias, resolved per analyzer dir via ``find_survey_in_dir``).
     The two glob segments are ``<state_hash>/<analyzer_identity>`` per
     WI-panih's cache layout. Uses the same fingerprinting as
-    ``sketch_embeddings._get_repo_fingerprint``.
+    ``repo_cache._get_repo_fingerprint``.
 
     A slightly stale behavior map is acceptable — graph structure
     evolves slowly between commits.
 
     Returns None if no cached behavior map exists.
     """
-    from .sketch_embeddings import _get_repo_fingerprint, _get_xdg_cache_base
+    from .repo_cache import _get_repo_fingerprint, _get_xdg_cache_base
 
     fingerprint = _get_repo_fingerprint(repo_root)
     cache_base = _get_xdg_cache_base()

@@ -865,14 +865,9 @@ if [[ "$TARGET_MODE" == "true" ]]; then
     done
 fi
 
-# Detect if embedding dependencies are available
-# If either sentence-transformers or onnxruntime is missing, use reduced
-# coverage config that excludes embedding-dependent code
-if python3 -c "import sentence_transformers" 2>/dev/null && \
-   python3 -c "import onnxruntime" 2>/dev/null; then
-    EMBEDDINGS_AVAILABLE=true
-else
-    EMBEDDINGS_AVAILABLE=false
+# The tracker's duplicate finder needs onnxruntime. Without it, use the coverage
+# configuration that leaves that code out.
+if ! python3 -c "import onnxruntime" 2>/dev/null; then
     if [[ "$TARGET_MODE" != "true" ]] || [[ -f "$REPO_ROOT/.coveragerc.no-embeddings" ]]; then
         COV_PATHS+=("--cov-config=.coveragerc.no-embeddings")
     fi
@@ -1579,31 +1574,6 @@ xdist_workers_of() {
     echo "$workers"
 }
 
-# ONE OpenMP THREAD PER PARALLEL WORKER (WI-zuzoz). Prints 1 when this run
-# should be capped, nothing when it should not.
-#
-# When the embedding model is in the local cache, a pipeline run inside a test
-# performs torch inference, and torch sizes its OpenMP pool to every core. Each
-# xdist worker starts its own pool, so six workers put up to 36 compute threads
-# on six cores and each worker's pipeline work slows about eightfold. Measured
-# on one commit and machine: the full suite 45:49 as it was, 35:16 capped;
-# test_route_concept_parity.py alone 401 s and 61 s. OPENBLAS_NUM_THREADS did
-# nothing; the pool is OpenMP's.
-#
-# PARALLEL RUNS ONLY: one uncontended process is SLOWER capped (17 pipeline
-# runs: 26 s with the pool, 44 s without). A value the caller exported is
-# left alone.
-omp_threads_for_run() {
-    if [[ -n "${OMP_NUM_THREADS:-}" ]]; then
-        return 0
-    fi
-    local workers
-    workers=$(xdist_workers_of "$@")
-    if [[ -n "$workers" ]] && [[ "$workers" != "0" ]] && [[ "$workers" != "1" ]]; then
-        echo 1
-    fi
-}
-
 # ONE WORKER PER EXPENSIVE MODULE FIXTURE. Prints `--dist=loadgroup` for a run
 # that uses xdist at all, nothing otherwise.
 #
@@ -1643,8 +1613,7 @@ run_pytest() {
     # always understood; whether a run USES it is the caller's choice (see
     # FAIL_GRACE_ARGS). The plugin directory goes on PYTHONPATH for pytest
     # alone. ${…:-} because tests extract this function and drive it bare.
-    local omp_cap dist_arg
-    omp_cap=$(omp_threads_for_run "${extra_args[@]}")
+    local dist_arg
     dist_arg=$(dist_args_for_run "${extra_args[@]}")
     if [[ -n "$dist_arg" ]]; then
         extra_args=("$dist_arg" "${extra_args[@]}")
@@ -1748,7 +1717,7 @@ run_pytest() {
     if [[ "$RAW_OUTPUT" == "true" ]]; then
         # Stream output directly (old behavior)
         # shellcheck disable=SC2086
-        exec env PYTHONPATH="$plugin_path" ${omp_cap:+OMP_NUM_THREADS=$omp_cap} pytest $test_targets "${COV_PATHS[@]}" --junit-xml="$JUNIT_XML" "${extra_args[@]}"
+        exec env PYTHONPATH="$plugin_path" pytest $test_targets "${COV_PATHS[@]}" --junit-xml="$JUNIT_XML" "${extra_args[@]}"
     else
         # Capture output, then summarize
         echo "Running tests... (output saved to $PYTEST_LOG)"
@@ -1799,7 +1768,7 @@ run_pytest() {
             "$remote_tool" run --repo-root "${REPO_ROOT:-$PWD}" --mode "$REMOTE_MODE" \
                 --junit "$JUNIT_XML" --log "$PYTEST_LOG" \
                 --coverage "${REPO_ROOT:-$PWD}/.coverage" --targets-file "$remote_targets" -- \
-                env -u FORCE_COLOR -u COLORTERM PYTHONPATH="$plugin_path" ${omp_cap:+OMP_NUM_THREADS=$omp_cap} \
+                env -u FORCE_COLOR -u COLORTERM PYTHONPATH="$plugin_path" \
                 pytest @TARGETS@ "${COV_PATHS[@]}" --junit-xml=@JUNIT@ "${extra_args[@]}" \
                 || remote_rc=$?
             rm -f "$remote_targets"
@@ -1819,7 +1788,7 @@ run_pytest() {
             local pytest_start_s=$remote_start_s
         else
             local pytest_start_s=$SECONDS
-            ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} env -u FORCE_COLOR -u COLORTERM PYTHONPATH="$plugin_path" ${omp_cap:+OMP_NUM_THREADS=$omp_cap} pytest $test_targets "${COV_PATHS[@]}" --junit-xml="$JUNIT_XML" "${extra_args[@]}" > "$PYTEST_LOG" 2>&1 || exit_code=$?
+            ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} env -u FORCE_COLOR -u COLORTERM PYTHONPATH="$plugin_path" pytest $test_targets "${COV_PATHS[@]}" --junit-xml="$JUNIT_XML" "${extra_args[@]}" > "$PYTEST_LOG" 2>&1 || exit_code=$?
         fi
         # Corrective re-derivation: these may only ESCALATE to failure, never
         # de-escalate to success. An affirmative-green clause (`N passed` && !

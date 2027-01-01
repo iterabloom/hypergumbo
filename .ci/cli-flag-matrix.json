@@ -145,12 +145,6 @@
     "--quiet",
     "-h"
   ],
-  "install-embeddings": [
-    "--check",
-    "--help",
-    "--quiet",
-    "-h"
-  ],
   "install-gitleaks": [
     "--check",
     "--help",
@@ -269,15 +263,11 @@
     "-h"
   ],
   "sketch": [
-    "--config-extraction",
     "--exclude",
     "--exclude-tests",
-    "--fleximax-lines",
     "--help",
     "--input",
     "--locale",
-    "--max-chunk-chars",
-    "--max-config-files",
     "--no-comparison-sketches",
     "--no-first-party-priority",
     "--no-language-proportional",
@@ -286,7 +276,6 @@
     "--no-source",
     "--path",
     "--progress",
-    "--readme-debug",
     "--require-section",
     "--tokens",
     "--trace-deps",
@@ -402,12 +391,6 @@
     "--help",
     "--revoke",
     "--show",
-    "-h"
-  ],
-  "uninstall-embeddings": [
-    "--all",
-    "--help",
-    "--quiet",
     "-h"
   ],
   "uninstall-gitleaks": [

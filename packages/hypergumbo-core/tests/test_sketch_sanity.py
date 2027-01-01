@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from hypergumbo_core.sketch import generate_sketch, ConfigExtractionMode
+from hypergumbo_core.sketch import generate_sketch
 
 
 def make_stylized_repo(
@@ -192,17 +192,7 @@ database:
 ''',
         })
 
-        # Only test with embedding mode since that's where extraction happens
-        # Use small token budget - we only need the Configuration section
-        try:
-            sketch = generate_sketch(
-                repo,
-                max_tokens=500,
-                config_extraction_mode=ConfigExtractionMode.EMBEDDING,
-            )
-        except Exception:
-            # If embedding mode fails (no sentence-transformers), skip
-            pytest.skip("Embedding mode not available")
+        sketch = generate_sketch(repo, max_tokens=500)
 
         if "## Configuration" in sketch:
             # Extract config section

@@ -5,7 +5,7 @@ The filed repro: an analysed tree that ships its own ``.git``, configured as a
 partial clone (``extensions.partialClone``, ``remote.origin.promisor``,
 ``remote.origin.uploadpack=<a script in the tree>``) with the HEAD commit
 object missing. ``hypergumbo sketch .`` ran that script 12 times per sketch:
-``sketch_embeddings._get_repo_fingerprint`` ran ``git rev-list`` with neither
+``repo_cache._get_repo_fingerprint`` ran ``git rev-list`` with neither
 ``GIT_NO_LAZY_FETCH`` nor discovery's ``GIT_*`` scrub, so git lazy-fetched.
 
 A shipped ``.git/config`` is attacker text, so every key that can make one of
@@ -202,7 +202,7 @@ class TestThePromisorTrap:
     def test_the_filed_repro_repository_identity_fetches_nothing(
         self, promisor_trap: "tuple[Path, Markers]",
     ) -> None:
-        from hypergumbo_core.sketch_embeddings import _get_repo_fingerprint
+        from hypergumbo_core.repo_cache import _get_repo_fingerprint
 
         repo, marks = promisor_trap
         assert len(_get_repo_fingerprint(repo)) == 16

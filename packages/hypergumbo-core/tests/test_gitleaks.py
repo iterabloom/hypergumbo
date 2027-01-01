@@ -808,13 +808,8 @@ class TestSketchSecretScanning:
             exclude_tests=True,
             first_party_priority=True,
             extra_excludes=[],
-            config_extraction_mode="heuristic",
             verbose=False,
             progress=False,
-            readme_debug=False,
-            max_config_files=5,
-            fleximax_lines=50,
-            max_chunk_chars=400,
             language_proportional=False,
             with_source=False,
             input=None,
@@ -841,13 +836,8 @@ class TestSketchSecretScanning:
             exclude_tests=True,
             first_party_priority=True,
             extra_excludes=[],
-            config_extraction_mode="heuristic",
             verbose=False,
             progress=False,
-            readme_debug=False,
-            max_config_files=5,
-            fleximax_lines=50,
-            max_chunk_chars=400,
             language_proportional=False,
             with_source=False,
             input=None,
@@ -870,8 +860,8 @@ class TestSketchSecretScanning:
         args = Namespace(
             path=str(tmp_path), tokens=100, exclude_tests=True,
             first_party_priority=True, extra_excludes=[],
-            config_extraction_mode="heuristic", verbose=False, progress=False,
-            readme_debug=False, max_config_files=5, fleximax_lines=50,
+            verbose=False, progress=False,
+            max_config_files=5, fleximax_lines=50,
             max_chunk_chars=400, language_proportional=False, with_source=False,
             input=None, no_secret_scan=False,
         )
@@ -898,13 +888,8 @@ class TestSketchSecretScanning:
             exclude_tests=True,
             first_party_priority=True,
             extra_excludes=[],
-            config_extraction_mode="heuristic",
             verbose=False,
             progress=False,
-            readme_debug=False,
-            max_config_files=5,
-            fleximax_lines=50,
-            max_chunk_chars=400,
             language_proportional=False,
             with_source=False,
             input=None,
@@ -937,13 +922,8 @@ class TestSketchSecretScanning:
             exclude_tests=True,
             first_party_priority=True,
             extra_excludes=[],
-            config_extraction_mode="heuristic",
             verbose=False,
             progress=False,
-            readme_debug=False,
-            max_config_files=5,
-            fleximax_lines=50,
-            max_chunk_chars=400,
             language_proportional=False,
             with_source=False,
             input=None,
@@ -1125,331 +1105,6 @@ class TestUninstallGitleaksCLI:
         assert result == 1
 
 
-class TestInstallEmbeddingsCLI:
-    """Tests for cmd_install_embeddings."""
-
-    def test_cmd_install_embeddings_check_when_available(self) -> None:
-        """cmd_install_embeddings --check returns 0 when installed."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_install_embeddings
-
-        args = Namespace(check=True, quiet=False)
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=True):
-            with patch("hypergumbo_core.cli._get_embeddings_version", return_value="5.7.0"), \
-                    patch("hypergumbo_core.cli._embedding_models_cached", return_value=True):
-                result = cmd_install_embeddings(args)
-
-        assert result == 0
-
-    def test_cmd_install_embeddings_check_when_unavailable(self) -> None:
-        """cmd_install_embeddings --check returns 1 when not installed."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_install_embeddings
-
-        args = Namespace(check=True, quiet=False)
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=False):
-            result = cmd_install_embeddings(args)
-
-        assert result == 1
-
-    def test_cmd_install_embeddings_already_installed(self) -> None:
-        """cmd_install_embeddings returns 0 when already installed."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_install_embeddings
-
-        args = Namespace(check=False, quiet=True)
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=True):
-            with patch("hypergumbo_core.cli._get_embeddings_version", return_value="5.7.0"), \
-                    patch("hypergumbo_core.cli._embedding_models_cached", return_value=True):
-                result = cmd_install_embeddings(args)
-
-        assert result == 0
-
-    def test_cmd_install_embeddings_install_success(self) -> None:
-        """cmd_install_embeddings returns 0 on successful install."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_install_embeddings
-
-        args = Namespace(check=False, quiet=True)
-
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=False):
-            with patch("subprocess.run", return_value=mock_result):
-                result = cmd_install_embeddings(args)
-
-        assert result == 0
-
-    def test_cmd_install_embeddings_install_failure(self) -> None:
-        """cmd_install_embeddings returns 1 on failed install."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_install_embeddings
-
-        args = Namespace(check=False, quiet=True)
-
-        mock_result = MagicMock()
-        mock_result.returncode = 1
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=False):
-            with patch("subprocess.run", return_value=mock_result):
-                result = cmd_install_embeddings(args)
-
-        assert result == 1
-
-    def test_cmd_install_embeddings_subprocess_error(self) -> None:
-        """cmd_install_embeddings returns 1 on subprocess error."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_install_embeddings
-
-        args = Namespace(check=False, quiet=True)
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=False):
-            with patch("subprocess.run", side_effect=subprocess.SubprocessError("error")):
-                result = cmd_install_embeddings(args)
-
-        assert result == 1
-
-
-class TestUninstallEmbeddingsCLI:
-    """Tests for cmd_uninstall_embeddings."""
-
-    def test_cmd_uninstall_embeddings_not_installed(self) -> None:
-        """cmd_uninstall_embeddings returns 0 when not installed."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_uninstall_embeddings
-
-        args = Namespace(all=False, quiet=True)
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=False):
-            result = cmd_uninstall_embeddings(args)
-
-        assert result == 0
-
-    def test_cmd_uninstall_embeddings_success(self) -> None:
-        """cmd_uninstall_embeddings returns 0 on success."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_uninstall_embeddings
-
-        args = Namespace(all=False, quiet=True)
-
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=True):
-            with patch("subprocess.run", return_value=mock_result):
-                result = cmd_uninstall_embeddings(args)
-
-        assert result == 0
-
-    def test_cmd_uninstall_embeddings_failure(self) -> None:
-        """cmd_uninstall_embeddings returns 1 on failure."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_uninstall_embeddings
-
-        args = Namespace(all=False, quiet=True)
-
-        mock_result = MagicMock()
-        mock_result.returncode = 1
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=True):
-            with patch("subprocess.run", return_value=mock_result):
-                result = cmd_uninstall_embeddings(args)
-
-        assert result == 1
-
-    def test_cmd_uninstall_embeddings_with_all(self) -> None:
-        """cmd_uninstall_embeddings --all also removes PyTorch."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_uninstall_embeddings
-
-        args = Namespace(all=True, quiet=True)
-
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-
-        commands_run = []
-
-        def capture_run(cmd, **kwargs):
-            commands_run.append(cmd)
-            return mock_result
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=True):
-            with patch("subprocess.run", side_effect=capture_run):
-                result = cmd_uninstall_embeddings(args)
-
-        assert result == 0
-        # Should have run pip uninstall for sentence-transformers, torch, torchvision, torchaudio
-        assert len(commands_run) >= 2
-
-    def test_cmd_uninstall_embeddings_subprocess_error(self) -> None:
-        """cmd_uninstall_embeddings returns 1 on subprocess error."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_uninstall_embeddings
-
-        args = Namespace(all=False, quiet=True)
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=True):
-            with patch("subprocess.run", side_effect=subprocess.SubprocessError("error")):
-                result = cmd_uninstall_embeddings(args)
-
-        assert result == 1
-
-
-class TestEmbeddingsAvailabilityHelpers:
-    """Tests for embeddings helper functions."""
-
-    def test_is_embeddings_available_returns_bool(self) -> None:
-        """_is_embeddings_available returns a boolean based on package availability."""
-        from hypergumbo_core.cli import _is_embeddings_available
-
-        # Function should return bool (True if installed, False if not)
-        result = _is_embeddings_available()
-        assert isinstance(result, bool)
-
-        # Verify it matches actual package availability
-        try:
-            import sentence_transformers
-
-            expected = True
-        except ImportError:
-            expected = False
-
-        assert result == expected
-
-    def test_get_embeddings_version(self) -> None:
-        """_get_embeddings_version returns version string."""
-        from hypergumbo_core.cli import _get_embeddings_version
-
-        result = _get_embeddings_version()
-        assert isinstance(result, str)
-        # Should be a version like "5.7.0" or "unknown"
-        assert result
-
-
-
-class TestVerboseOutput:
-    """Tests for verbose output paths."""
-
-    def test_cmd_install_embeddings_already_installed_verbose(self, capsys) -> None:
-        """cmd_install_embeddings shows message when already installed (verbose)."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_install_embeddings
-
-        args = Namespace(check=False, quiet=False)
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=True):
-            with patch("hypergumbo_core.cli._get_embeddings_version", return_value="5.7.0"), \
-                    patch("hypergumbo_core.cli._embedding_models_cached", return_value=True):
-                result = cmd_install_embeddings(args)
-
-        assert result == 0
-        captured = capsys.readouterr()
-        assert "already installed" in captured.out
-        assert "5.7.0" in captured.out
-
-    def test_cmd_install_embeddings_install_verbose(self, capsys) -> None:
-        """cmd_install_embeddings shows progress when installing (verbose)."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_install_embeddings
-
-        args = Namespace(check=False, quiet=False)
-
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=False):
-            with patch("subprocess.run", return_value=mock_result):
-                result = cmd_install_embeddings(args)
-
-        assert result == 0
-        captured = capsys.readouterr()
-        assert "Installing" in captured.out
-        assert "PyTorch" in captured.out
-        assert "features are now available" in captured.out
-
-    def test_cmd_uninstall_embeddings_not_installed_verbose(self, capsys) -> None:
-        """cmd_uninstall_embeddings shows message when not installed (verbose)."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_uninstall_embeddings
-
-        args = Namespace(all=False, quiet=False)
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=False):
-            result = cmd_uninstall_embeddings(args)
-
-        assert result == 0
-        captured = capsys.readouterr()
-        assert "not installed" in captured.out
-
-    def test_cmd_uninstall_embeddings_uninstalling_verbose(self, capsys) -> None:
-        """cmd_uninstall_embeddings shows progress when uninstalling (verbose)."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_uninstall_embeddings
-
-        args = Namespace(all=False, quiet=False)
-
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=True):
-            with patch("subprocess.run", return_value=mock_result):
-                result = cmd_uninstall_embeddings(args)
-
-        assert result == 0
-        captured = capsys.readouterr()
-        assert "Uninstalling" in captured.out
-        assert "uninstalled" in captured.out.lower()
-
-    def test_cmd_uninstall_embeddings_with_all_verbose(self, capsys) -> None:
-        """cmd_uninstall_embeddings --all shows PyTorch removal message."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_uninstall_embeddings
-
-        args = Namespace(all=True, quiet=False)
-
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=True):
-            with patch("subprocess.run", return_value=mock_result):
-                result = cmd_uninstall_embeddings(args)
-
-        assert result == 0
-        captured = capsys.readouterr()
-        assert "PyTorch" in captured.out
-
-    def test_cmd_uninstall_embeddings_with_all_handles_errors(self) -> None:
-        """cmd_uninstall_embeddings --all ignores PyTorch removal errors."""
-        from argparse import Namespace
-        from hypergumbo_core.cli import cmd_uninstall_embeddings
-
-        args = Namespace(all=True, quiet=True)
-
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-
-        call_count = [0]
-
-        def mock_run(cmd, **kwargs):
-            call_count[0] += 1
-            # First call is sentence-transformers uninstall
-            if call_count[0] == 1:
-                return mock_result
-            # Subsequent calls are PyTorch - raise errors
-            raise subprocess.SubprocessError("mock error")
-
-        with patch("hypergumbo_core.cli._is_embeddings_available", return_value=True):
-            with patch("subprocess.run", side_effect=mock_run):
-                result = cmd_uninstall_embeddings(args)
-
-        # Should succeed despite PyTorch errors
-        assert result == 0
-
-
 class TestTheScanNeverRunsTheRepositorysGitleaks:
     """The scanner is resolved like an availability probe: over the ``PATH``
     entries that are absolute and outside the analysed repository. A plain
@@ -1518,8 +1173,8 @@ class TestTheScanNeverRunsTheRepositorysGitleaks:
         monkeypatch.setattr(cli, "scan_content_cached", scan)
         cli.cmd_sketch(Namespace(
             path=str(tmp_path), tokens=100, exclude_tests=True, first_party_priority=True,
-            extra_excludes=[], config_extraction_mode="heuristic", verbose=False,
-            progress=False, readme_debug=False, max_config_files=5, fleximax_lines=50,
+            extra_excludes=[], verbose=False,
+            progress=False, max_config_files=5, fleximax_lines=50,
             max_chunk_chars=400, language_proportional=False, with_source=False,
             input=None, no_secret_scan=False,
         ))

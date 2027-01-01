@@ -355,9 +355,8 @@ SOURCE = """def plain():
     return 1
 
 
-_has_sentence_transformers = plain
-if _has_sentence_transformers():
-    EMBEDDED = 2
+def _check_embedding_duplicates():
+    return 2
 """
 
 
@@ -405,7 +404,7 @@ class Remote:
         return path.read_text().splitlines() if path.exists() else []
 
 
-PLAIN, EMBEDDED = (1, 2, 5, 6), (7,)
+PLAIN, EMBEDDED = (1, 2), (5, 6)
 
 
 def test_a_package_the_runners_passed_at_100_is_not_run_here(tmp_path: Path) -> None:

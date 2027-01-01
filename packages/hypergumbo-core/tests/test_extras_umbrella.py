@@ -13,16 +13,12 @@ the ``_extras_components`` declarative table. Coverage:
 - The grammars-row helpers (``_is_grammars_available``, ``_install_grammars``,
   ``_uninstall_grammars``)
 - ``_install_rust_analyzer_with_bug06_gate`` (BUG-06 gate)
-- The shared embedding adapters (``_install_embeddings_impl``,
-  ``_uninstall_embeddings_impl``) with subprocess.run mocked
 - A regression test asserting the legacy ``install-extras`` /
   ``uninstall-extras`` subcommands are no longer registered with argparse
 
 Most umbrella tests mock the ``_extras_components`` table itself with
 hand-crafted row tuples so each scenario is precisely shaped without
-shelling out to pip / rustup / gitleaks. The embedding-adapter tests
-patch ``subprocess.run`` because they verify the adapter's own pip
-invocation behavior.
+shelling out to pip / rustup / gitleaks.
 """
 from __future__ import annotations
 
@@ -62,7 +58,7 @@ class TestAddExtrasCheck:
         components = [
             ("grammars", lambda: True, None, None),
             ("gitleaks", lambda: True, None, None),
-            ("embeddings", lambda: True, None, None),
+            ("scip-python", lambda: True, None, None),
             ("rust-analyzer", lambda: True, None, None),
         ]
         with patch(
@@ -72,7 +68,7 @@ class TestAddExtrasCheck:
             rc = cmd_add_extras(args)
         assert rc == 0
         out = capsys.readouterr().out
-        for name in ("grammars", "gitleaks", "embeddings", "rust-analyzer"):
+        for name in ("grammars", "gitleaks", "scip-python", "rust-analyzer"):
             assert name in out
         assert "✓" in out  # check mark for installed
 
@@ -85,7 +81,7 @@ class TestAddExtrasCheck:
         components = [
             ("grammars", lambda: True, None, None),
             ("gitleaks", lambda: True, None, None),
-            ("embeddings", lambda: False, None, None),
+            ("scip-python", lambda: False, None, None),
             ("rust-analyzer", lambda: True, None, None),
         ]
         with patch(
@@ -95,7 +91,7 @@ class TestAddExtrasCheck:
             rc = cmd_add_extras(args)
         assert rc == 1
         out = capsys.readouterr().out
-        assert "embeddings:" in out
+        assert "scip-python:" in out
         assert "✗" in out  # cross mark for missing
 
     def test_skip_excludes_from_table(
@@ -103,10 +99,10 @@ class TestAddExtrasCheck:
     ) -> None:
         from hypergumbo_core.cli import cmd_add_extras
 
-        args = Namespace(check=True, skip="gitleaks, embeddings", quiet=False)
+        args = Namespace(check=True, skip="gitleaks, scip-python", quiet=False)
         components = [
             ("gitleaks", lambda: False, None, None),
-            ("embeddings", lambda: False, None, None),
+            ("scip-python", lambda: False, None, None),
             ("rust-analyzer", lambda: True, None, None),
         ]
         with patch(
@@ -117,7 +113,7 @@ class TestAddExtrasCheck:
         assert rc == 0
         out = capsys.readouterr().out
         assert "gitleaks" not in out
-        assert "embeddings" not in out
+        assert "scip-python" not in out
         assert "rust-analyzer" in out
 
     def test_skip_accepts_empty_segments(self) -> None:
@@ -127,7 +123,7 @@ class TestAddExtrasCheck:
         args = Namespace(check=True, skip="gitleaks,,", quiet=False)
         components = [
             ("gitleaks", lambda: True, None, None),
-            ("embeddings", lambda: True, None, None),
+            ("scip-python", lambda: True, None, None),
         ]
         with patch(
             "hypergumbo_core.cli._extras_components",
@@ -182,7 +178,7 @@ class TestAddExtrasInstall:
         components = [
             ("grammars", lambda: False, _make_install("grammars"), None),
             ("gitleaks", lambda: False, _make_install("gitleaks"), None),
-            ("embeddings", lambda: False, _make_install("embeddings"), None),
+            ("scip-python", lambda: False, _make_install("scip-python"), None),
             ("rust-analyzer", lambda: False, _make_install("rust-analyzer"), None),
         ]
         with patch(
@@ -191,7 +187,7 @@ class TestAddExtrasInstall:
         ):
             rc = cmd_add_extras(args)
         assert rc == 0
-        assert called == ["grammars", "gitleaks", "embeddings", "rust-analyzer"]
+        assert called == ["grammars", "gitleaks", "scip-python", "rust-analyzer"]
 
     def test_install_failure_returns_one_but_continues(
         self, capsys: pytest.CaptureFixture[str],
@@ -209,7 +205,7 @@ class TestAddExtrasInstall:
         args = Namespace(check=False, skip=None, quiet=True)
         components = [
             ("gitleaks", lambda: False, _make_install("gitleaks", False), None),
-            ("embeddings", lambda: False, _make_install("embeddings", True), None),
+            ("scip-python", lambda: False, _make_install("scip-python", True), None),
         ]
         with patch(
             "hypergumbo_core.cli._extras_components",
@@ -217,8 +213,8 @@ class TestAddExtrasInstall:
         ):
             rc = cmd_add_extras(args)
         assert rc == 1
-        # embeddings still ran despite gitleaks failing — best-effort umbrella.
-        assert called == ["gitleaks", "embeddings"]
+        # scip-python still ran despite gitleaks failing — best-effort umbrella.
+        assert called == ["gitleaks", "scip-python"]
 
     def test_section_headers_in_verbose_mode(
         self, capsys: pytest.CaptureFixture[str],
@@ -302,7 +298,7 @@ class TestRemoveExtras:
         args = Namespace(skip=None, quiet=True)
         components = [
             ("gitleaks", lambda: True, None, _make_uninstall("gitleaks", True)),
-            ("embeddings", lambda: True, None, _make_uninstall("embeddings", True)),
+            ("scip-python", lambda: True, None, _make_uninstall("scip-python", True)),
         ]
         with patch(
             "hypergumbo_core.cli._extras_components",
@@ -310,7 +306,7 @@ class TestRemoveExtras:
         ):
             rc = cmd_remove_extras(args)
         assert rc == 0
-        assert called == ["gitleaks", "embeddings"]
+        assert called == ["gitleaks", "scip-python"]
 
     def test_skips_when_not_installed(
         self, capsys: pytest.CaptureFixture[str],
@@ -342,7 +338,7 @@ class TestRemoveExtras:
         args = Namespace(skip=None, quiet=True)
         components = [
             ("gitleaks", lambda: True, None, lambda quiet=False: False),
-            ("embeddings", lambda: True, None, lambda quiet=False: True),
+            ("scip-python", lambda: True, None, lambda quiet=False: True),
         ]
         with patch(
             "hypergumbo_core.cli._extras_components",
@@ -365,7 +361,7 @@ class TestRemoveExtras:
         args = Namespace(skip="gitleaks", quiet=True)
         components = [
             ("gitleaks", lambda: True, None, _make_uninstall("gitleaks")),
-            ("embeddings", lambda: True, None, _make_uninstall("embeddings")),
+            ("scip-python", lambda: True, None, _make_uninstall("scip-python")),
         ]
         with patch(
             "hypergumbo_core.cli._extras_components",
@@ -373,7 +369,7 @@ class TestRemoveExtras:
         ):
             rc = cmd_remove_extras(args)
         assert rc == 0
-        assert called == ["embeddings"]
+        assert called == ["scip-python"]
 
     def test_summary_in_verbose_mode(
         self, capsys: pytest.CaptureFixture[str],
@@ -407,7 +403,7 @@ class TestExtrasComponentsTable:
 
         rows = _extras_components()
         names = [row[0] for row in rows]
-        assert names == ["grammars", "gitleaks", "embeddings",
+        assert names == ["grammars", "gitleaks",
                          "scip-python", "scip-typescript", "scip-go", "scip-java", "rust-analyzer"]
         for name, is_available, install, uninstall in rows:
             assert callable(is_available), name
@@ -425,7 +421,7 @@ class TestPrettyExtrasName:
         from hypergumbo_core.cli import _pretty_extras_name
         assert _pretty_extras_name("grammars") == "Grammars"
         assert _pretty_extras_name("gitleaks") == "Gitleaks"
-        assert _pretty_extras_name("embeddings") == "Embeddings"
+        assert _pretty_extras_name("gitleaks") == "Gitleaks"
 
     def test_replaces_hyphen_with_space(self) -> None:
         from hypergumbo_core.cli import _pretty_extras_name
@@ -528,96 +524,6 @@ class TestGrammarsHelpers:
         with patch("subprocess.run", side_effect=_raise):
             assert _uninstall_grammars(quiet=True) is False
         assert "Error uninstalling grammars" in capsys.readouterr().err
-
-
-# ---------------------------------------------------------------------------
-# Embeddings adapters (subprocess.run mocked, no real pip invocation)
-# ---------------------------------------------------------------------------
-
-
-class TestEmbeddingsAdapters:
-    def test_install_success(self) -> None:
-        from hypergumbo_core.cli import _install_embeddings_impl
-
-        with patch("subprocess.run", return_value=_Completed()):
-            assert _install_embeddings_impl(quiet=True) is True
-
-    def test_install_success_emits_chatter(
-        self, capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        from hypergumbo_core.cli import _install_embeddings_impl
-
-        with patch("subprocess.run", return_value=_Completed()):
-            assert _install_embeddings_impl() is True
-        out = capsys.readouterr().out
-        assert "Installing embedding dependencies" in out
-        assert "Done" in out
-
-    def test_install_nonzero_exit(
-        self, capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        from hypergumbo_core.cli import _install_embeddings_impl
-
-        with patch(
-            "subprocess.run",
-            return_value=_Completed(returncode=1, stderr=b"pip error"),
-        ):
-            assert _install_embeddings_impl(quiet=True) is False
-        err = capsys.readouterr().err
-        assert "pip install" in err
-        assert "pip error" in err
-
-    def test_install_timeout(
-        self, capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        from hypergumbo_core.cli import _install_embeddings_impl
-
-        def _raise(*a, **kw):
-            raise subprocess.TimeoutExpired(cmd="pip", timeout=1)
-
-        with patch("subprocess.run", side_effect=_raise):
-            assert _install_embeddings_impl(quiet=True) is False
-        assert "Error installing embeddings" in capsys.readouterr().err
-
-    def test_install_nonzero_exit_str_stderr(self) -> None:
-        from hypergumbo_core.cli import _install_embeddings_impl
-
-        with patch(
-            "subprocess.run",
-            return_value=_Completed(
-                returncode=1, stderr="already-str",  # type: ignore[arg-type]
-            ),
-        ):
-            assert _install_embeddings_impl(quiet=True) is False
-
-    def test_uninstall_success(self) -> None:
-        from hypergumbo_core.cli import _uninstall_embeddings_impl
-
-        with patch("subprocess.run", return_value=_Completed()):
-            assert _uninstall_embeddings_impl(quiet=True) is True
-
-    def test_uninstall_success_emits_chatter(
-        self, capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        from hypergumbo_core.cli import _uninstall_embeddings_impl
-
-        with patch("subprocess.run", return_value=_Completed()):
-            assert _uninstall_embeddings_impl() is True
-        out = capsys.readouterr().out
-        assert "Removing embedding dependencies" in out
-        assert "Done" in out
-
-    def test_uninstall_timeout(
-        self, capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        from hypergumbo_core.cli import _uninstall_embeddings_impl
-
-        def _raise(*a, **kw):
-            raise subprocess.TimeoutExpired(cmd="pip", timeout=1)
-
-        with patch("subprocess.run", side_effect=_raise):
-            assert _uninstall_embeddings_impl(quiet=True) is False
-        assert "Error uninstalling embeddings" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------

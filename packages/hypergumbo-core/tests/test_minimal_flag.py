@@ -6,7 +6,7 @@ cached survey exists, by routing through ``_get_or_run_analysis``. That helper
 called ``run_survey`` with no side-emission flags at all, so a caller who typed
 ``slice --files`` paid for survey's whole deliverable: three budget-tier preview
 files, up to 25 per-route handler slices, and the sketch pre-computation block
-(embedding-model config extraction + README extraction + symbol-mention
+(config extraction + README extraction + symbol-mention
 centrality over candidate files). ``slice --files`` reads none of it — only
 ``nodes`` and ``edges``. Measured on this monorepo, declining all three took a
 cold analysis 517.7s → 455.0s.

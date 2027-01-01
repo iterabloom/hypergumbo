@@ -1,15 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Caching Architecture
 
-Hypergumbo uses a two-tier caching system that balances efficiency with correctness. The cache lives in the XDG-compliant location `~/.cache/hypergumbo/`.
+Hypergumbo keeps the survey of each state of each repository. The cache lives in the XDG-compliant location `~/.cache/hypergumbo/`.
 
 ## Directory Structure
 
 ```
 ~/.cache/hypergumbo/
 └── <repo_fingerprint>/              # Stable identifier for the repository
-    ├── embeddings/                  # Shared across all states (by content hash)
-    │   └── embed_<file_hash>.npy
     └── results/                     # Per-state snapshots
         └── <state_hash>/
             └── hypergumbo.results.json
@@ -63,36 +61,27 @@ Cache path now reads:
 
 **Out of scope:** eviction sizing for the larger key space, cross-machine sharing, and migration of pre-fix cache entries — those will fall through as misses on first access and be rewritten under the new path.
 
-### Why Two Tiers?
-
-**Embeddings are expensive but content-stable.** A function's embedding depends only on its source code, not on the overall repository state. If you modify `file_a.py`, the embedding for `file_b.py` doesn't need to be recomputed.
-
-Embeddings are stored by file content hash:
-- Same content = same embedding (cache hit)
-- Modified content = new embedding (cache miss, but doesn't invalidate others)
+### Why One Entry per State?
 
 **Results depend on the full repository state.** The survey (`survey.json`) includes cross-file relationships, call graphs, and framework detection. Changing one file can affect edges throughout the codebase.
 
 Results are stored per state hash:
 - Exact same state = reuse cached results
-- Any change = fresh analysis (but embeddings are still reused)
+- Any change = fresh analysis
 
 ## Workflow Example
 
 1. First run on a fresh clone:
-   - Cache miss everywhere
-   - Computes all embeddings, stores in `embeddings/`
+   - Cache miss
    - Generates results, stores in `results/<state_hash>/`
 
 2. Modify one file and re-run:
    - State hash changes (different results cache)
-   - Most embeddings are cache hits (unchanged files)
-   - Only modified file needs re-embedding
    - Fresh results generated for new state
 
 3. Checkout a previous commit:
    - State hash matches previous state
-   - Full cache hit on both embeddings and results
+   - Cache hit
    - Nearly instant sketch generation
 
 ## Cache Location

@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The order Additional Files takes its "explains the project" picks in.
 
-``overview_rank`` replaced an embedding ranking (WI-patof). These tests pin
-the order's four keys one at a time, that it is total and repeatable, and
-that it needs no model.
+These tests pin the order's four keys one at a time, and that it is total and
+repeatable.
 """
 
 from __future__ import annotations
@@ -13,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from hypergumbo_core import overview_rank, sketch_embeddings
+from hypergumbo_core import overview_rank
 from hypergumbo_core.overview_rank import (
     HEAD_CHARS,
     is_process_file,
@@ -206,14 +205,3 @@ def test_a_file_outside_the_root_is_ordered_by_its_whole_path(tmp_path: Path) ->
     ranked = rank_overview_files([outside, inside], root)
     assert set(ranked) == {inside, outside}
     assert len(ranked) == 2
-
-
-def test_no_embedding_model_is_loaded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The point of the change: the order costs file reads, never a model."""
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("an embedding model was requested")
-
-    monkeypatch.setattr(sketch_embeddings, "_load_embedding_model", refuse)
-    monkeypatch.setattr(sketch_embeddings, "_load_st_model_offline_first", refuse)
-    files = [_write(tmp_path, "README.md", OVERVIEW), _write(tmp_path, "docs/a.md", DATA)]
-    assert rank_overview_files(files, tmp_path) == files

@@ -4,9 +4,9 @@
 The rust-analyzer backend (WI-duzul) depends on a ``rust-analyzer``
 executable found outside the analysed repository: on the user's ``PATH``,
 else in hypergumbo's own ``bin`` (``tool_path.backend_tools_root``). This module mirrors
-the ``gitleaks`` / ``embeddings`` installer pattern already in this
+the ``gitleaks`` installer pattern already in this
 package so ``hypergumbo install-rust-analyzer`` slots cleanly next to
-``hypergumbo install-gitleaks`` and ``hypergumbo install-embeddings``.
+``hypergumbo install-gitleaks``.
 
 Install strategy
 ----------------

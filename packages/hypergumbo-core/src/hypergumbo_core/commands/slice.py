@@ -383,7 +383,7 @@ def cmd_slice(args: argparse.Namespace) -> int:
         safe_name = _sanitize_filename_part(short_name)
         # Write to cache dir (like `run`) so slice output doesn't pollute
         # the repo root or bust the results cache via untracked-file hash.
-        from ..sketch_embeddings import _get_results_cache_dir
+        from ..repo_cache import _get_results_cache_dir
 
         cache_dir = _get_results_cache_dir(repo_root)
         direction = ".reverse" if args.reverse else ""

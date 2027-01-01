@@ -33,7 +33,6 @@ def _print_output_summary(
     artifacts: list[Path] | None = None,
     stdout_output: bool = False,
     file: Any = None,
-    embeddings_dir: Path | None = None,
     cached_artifacts: set[Path] | None = None,
 ) -> None:
     """Print consistent output summary at end of command execution.
@@ -46,7 +45,6 @@ def _print_output_summary(
         stdout_output: If True, indicate output went to stdout
         file: Output file (default: sys.stdout). Use sys.stderr for JSON output
             modes to avoid breaking JSON parsing.
-        embeddings_dir: If provided, show where embeddings are cached.
         cached_artifacts: Set of artifact paths that were pre-existing (not freshly
             generated). These will be marked with "[cached]" in the output.
     """
@@ -87,8 +85,6 @@ def _print_output_summary(
         print(f"  {prefix}{artifact_path.resolve()}", file=file)
     if stdout_output:
         print("  Output: stdout", file=file)
-    if embeddings_dir:  # pragma: no cover - only when embeddings available
-        print(f"  Embeddings cached: {embeddings_dir.resolve()}", file=file)
 
 
 def _format_symbol_display_name(node: Dict[str, Any] | None, fallback_id: str = "") -> str:

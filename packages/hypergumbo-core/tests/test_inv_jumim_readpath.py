@@ -34,7 +34,7 @@ from hypergumbo_core.sketch import (
     _peek_cached_results,
     generate_sketch,
 )
-from hypergumbo_core.sketch_embeddings import _get_results_cache_dir
+from hypergumbo_core.repo_cache import _get_results_cache_dir
 
 
 def _node(path: str, name: str, start: int, end: int, *, is_test: bool = False,

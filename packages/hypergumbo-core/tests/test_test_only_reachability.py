@@ -11,8 +11,7 @@ nothing but a demotion rule keeps each one out of the cohort:
     link_decorator_dispatch  carries ``@register_linker(...)``; indexing only
                            the DECORATOR's name would leave the REGISTERED
                            function gated
-    _install_embeddings_impl
-                           referenced as ``cli_mod._install_…`` in its OWN
+    _install_grammars      referenced as ``cli_mod._install_…`` in its OWN
                            module, so same-module references must count
 
 Each of those is pinned below, so a simplification of the demotion arm fails

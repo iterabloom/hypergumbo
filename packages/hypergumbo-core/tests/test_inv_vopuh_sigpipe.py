@@ -5,7 +5,7 @@ THE HAZARD. With the **process-wide** SIGPIPE disposition set to ``SIG_DFL``, an
 ``EPIPE`` on *any* pipe in the process is delivered as a fatal signal 13 to the
 whole process, regardless of which thread provoked it. The ``transformers``
 safetensors auto-conversion fires a *background thread* during
-``model.encode()`` (see ``sketch_embeddings._load_st_model_offline_first``
+``model.encode()`` (see ``repo_cache._load_st_model_offline_first``
 docstring); when that thread hits a broken pipe, the interpreter dies with exit
 141 and **zero bytes** of output — e.g. ``hypergumbo sketch -t N`` for large
 ``N``, where a bigger budget means more text to encode and a wider race window.

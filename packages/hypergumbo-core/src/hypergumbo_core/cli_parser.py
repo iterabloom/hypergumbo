@@ -57,10 +57,8 @@ from .commands.explain import cmd_explain
 from .commands.extras import (
     cmd_add_extras,
     cmd_build_grammars,
-    cmd_install_embeddings,
     cmd_install_gitleaks,
     cmd_remove_extras,
-    cmd_uninstall_embeddings,
     cmd_uninstall_gitleaks,
 )
 from .commands.handler_slices import _DEFAULT_MAX_HANDLER_SLICES
@@ -266,15 +264,6 @@ Output is Markdown, printed to stdout. Pipe to a file or clipboard:
     )
     _add_trace_deps_argument(p_sketch)
     p_sketch.add_argument(
-        "--config-extraction",
-        choices=["heuristic", "embedding", "hybrid"],
-        default="hybrid",
-        dest="config_extraction_mode",
-        help="Config file extraction mode: heuristic (fast), "
-             "embedding (semantic, requires sentence-transformers), "
-             "hybrid (heuristics first, then embeddings; default)",
-    )
-    p_sketch.add_argument(
         "-v", "--verbose",
         action="store_true",
         help="Print progress messages to stderr",
@@ -286,30 +275,6 @@ Output is Markdown, printed to stdout. Pipe to a file or clipboard:
         help="Show progress on stderr: the phase, elapsed time, and a stack heartbeat "
              "every 30s (HG_HEARTBEAT=N sets the interval, 0 disables) "
              "(default: on, use --no-progress to disable)",
-    )
-    p_sketch.add_argument(
-        "--readme-debug",
-        action="store_true",
-        dest="readme_debug",
-        help="Show README extraction debug info (k-scores, timing) to stderr",
-    )
-    p_sketch.add_argument(
-        "--max-config-files",
-        type=int,
-        default=15,
-        help="Maximum config files to process in embedding mode (default: 15)",
-    )
-    p_sketch.add_argument(
-        "--fleximax-lines",
-        type=int,
-        default=100,
-        help="Base sample size for log-scaled line sampling (default: 100)",
-    )
-    p_sketch.add_argument(
-        "--max-chunk-chars",
-        type=int,
-        default=800,
-        help="Maximum characters per chunk for embedding (default: 800)",
     )
     p_sketch.add_argument(
         "--no-language-proportional",
@@ -1287,7 +1252,7 @@ Examples:
   hypergumbo cache-clear --repo <id>                  # Clear one repo's entire subtree
   hypergumbo cache-clear --repo <id> --keep-latest 5  # Keep 5 newest state entries
 
-The cache stores analysis results and embeddings for each repository.
+The cache stores analysis results for each repository.
 Clearing it forces re-analysis on next run (slower but ensures fresh results)."""
 
     p_cache_clear = sub.add_parser(
@@ -1329,45 +1294,11 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
     )
     p_cache_clear.set_defaults(func=cmd_cache_clear)
 
-    # hypergumbo install-embeddings
-    p_install_embeddings = sub.add_parser(
-        "install-embeddings",
-        help="Install embedding dependencies (sentence-transformers)",
-    )
-    p_install_embeddings.add_argument(
-        "--check",
-        action="store_true",
-        help="Check if embeddings are installed without installing",
-    )
-    p_install_embeddings.add_argument(
-        "--quiet",
-        action="store_true",
-        help="Suppress output",
-    )
-    p_install_embeddings.set_defaults(func=cmd_install_embeddings)
-
-    # hypergumbo uninstall-embeddings
-    p_uninstall_embeddings = sub.add_parser(
-        "uninstall-embeddings",
-        help="Uninstall embedding dependencies",
-    )
-    p_uninstall_embeddings.add_argument(
-        "--all",
-        action="store_true",
-        help="Also remove PyTorch (~2GB)",
-    )
-    p_uninstall_embeddings.add_argument(
-        "--quiet",
-        action="store_true",
-        help="Suppress output",
-    )
-    p_uninstall_embeddings.set_defaults(func=cmd_uninstall_embeddings)
-
     # hypergumbo add-extras (single umbrella over every extras component;
     # WI-josif).
     p_add_extras = sub.add_parser(
         "add-extras",
-        help="Install all optional extras (grammars, gitleaks, embeddings, and every type-checker backend)",
+        help="Install all optional extras (grammars, gitleaks, and every type-checker backend)",
     )
     p_add_extras.add_argument(
         "--check",
@@ -1380,7 +1311,7 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
         metavar="COMPONENTS",
         help=(
             "Comma-separated list of components to skip "
-            "(grammars,gitleaks,embeddings," + ",".join(_BACKEND_LANGUAGES) + ")"
+            "(grammars,gitleaks," + ",".join(_BACKEND_LANGUAGES) + ")"
         ),
     )
     p_add_extras.add_argument(
@@ -1393,7 +1324,7 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
     # hypergumbo remove-extras
     p_remove_extras = sub.add_parser(
         "remove-extras",
-        help="Uninstall optional extras (grammars, gitleaks, embeddings, and the backends hypergumbo installed)",
+        help="Uninstall optional extras (grammars, gitleaks, and the backends hypergumbo installed)",
     )
     p_remove_extras.add_argument(
         "--skip",
@@ -1401,7 +1332,7 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
         metavar="COMPONENTS",
         help=(
             "Comma-separated list of components to skip "
-            "(grammars,gitleaks,embeddings," + ",".join(_BACKEND_LANGUAGES) + ")"
+            "(grammars,gitleaks," + ",".join(_BACKEND_LANGUAGES) + ")"
         ),
     )
     p_remove_extras.add_argument(
@@ -2279,7 +2210,6 @@ what I could not check" -- and decide per repository whether that is acceptable.
     # Extras/installation commands (group_order=1) - ordered by suborder
     extras_cmds = ["add-extras", "remove-extras", "build-grammars",
                    "install-gitleaks", "uninstall-gitleaks",
-                   "install-embeddings", "uninstall-embeddings",
                    "install-backend", "install-rust-analyzer", "uninstall-rust-analyzer"]
     for i, cmd in enumerate(extras_cmds):
         _set_subparser_group(sub, cmd, "extras", 1, suborder=i)

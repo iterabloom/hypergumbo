@@ -304,7 +304,7 @@ def test_results_cache_dir_includes_analyzer_identity_segment(tmp_path: Path):
     """The cache path returned by `_get_results_cache_dir` ends with
     the analyzer_identity_hash as its deepest segment.
     """
-    from hypergumbo_core.sketch_embeddings import _get_results_cache_dir
+    from hypergumbo_core.repo_cache import _get_results_cache_dir
 
     repo_root = tmp_path / "repo"
     repo_root.mkdir()

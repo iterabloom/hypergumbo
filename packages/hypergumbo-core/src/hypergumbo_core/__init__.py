@@ -27,7 +27,7 @@ Submodules
 - ``arbitration`` + ``finalize`` + ``spec_validator`` — producer precedence
   (ADR-0057 §5), the pre-serialization reconcile stage (ADR-0043 §6),
   spec-vs-data validation (ADR-0033)
-- ``sketch`` / ``sketch_embeddings`` — Markdown sketch generation
+- ``sketch`` / ``repo_cache`` — Markdown sketch generation
 - ``compact`` — budget-aware selection + residual summarization
 - ``slice`` — entry-point subgraph extraction
 - ``selection`` — shared filters / token budget / language-

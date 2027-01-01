@@ -793,7 +793,7 @@ def generate_behavior_map_schema() -> Dict[str, Any]:
             # reflects what is emitted; it is NOT a stability contract and may
             # change shape between versions:
             #   - sketch_precomputed: payload pre-computed during `run` for reuse
-            #     by the `sketch` step (avoids re-loading the embedding model).
+            #     by the `sketch` step (avoids reading the files again).
             "entrypoints": {
                 "type": "array",
                 "items": {"$ref": "#/$defs/Entrypoint"},

@@ -507,7 +507,7 @@ class TestResolution:
     def test_the_results_cache_key_carries_the_setting(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from hypergumbo_core.sketch_embeddings import _get_results_cache_dir
+        from hypergumbo_core.repo_cache import _get_results_cache_dir
 
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
@@ -693,24 +693,6 @@ class TestManifestWalks:
         tree = _format_structure_tree_fallback(tmp_path, list(DEFAULT_EXCLUDES))
         assert "lib/" in tree and "deps" not in tree
 
-    def test_sketch_config_scans_skip_dependency_manifests(self, tmp_path: Path) -> None:
-        """A depth-2 manifest under installed source (``deps/foo/mix.exs``) is
-        not a monorepo sub-project, in either config scan."""
-        from hypergumbo_core.sketch import _collect_config_content, _extract_config_heuristic
-
-        _mix_project(tmp_path)
-        _write(tmp_path / "deps" / "foo" / "mix.exs", (
-            "defmodule Foo.MixProject do\n  def project, do: [app: :foo, version: \"9.9.9\"]\nend\n"
-        ))
-        _write(tmp_path / "deps" / "foo" / "package.json", '{"name": "foo-dep"}')
-        _write(tmp_path / "apps" / "web" / "package.json", '{"name": "web"}')
-        heuristic = "\n".join(_extract_config_heuristic(tmp_path))
-        assert "deps/foo" not in heuristic and "apps/web" in heuristic
-        content, _seen = _collect_config_content(tmp_path)
-        names = [name for name, _ in content]
-        assert not any(n.startswith("deps/") for n in names)
-        assert "apps/web/package.json" in names
-
     def test_additional_files_still_name_exclude(self, tmp_path: Path) -> None:
         """The name-pattern arm still drops a default-excluded directory that no
         content rule claims (``__pycache__/``)."""
@@ -735,6 +717,20 @@ class TestManifestWalks:
         )
         names = {p.relative_to(tmp_path).as_posix() for p in candidates}
         assert "README.md" in names and "deps/foo/README.md" not in names
+
+    def test_sketch_config_scans_skip_dependency_manifests(self, tmp_path: Path) -> None:
+        """A depth-2 manifest under installed source (``deps/foo/mix.exs``) is
+        not a monorepo sub-project."""
+        from hypergumbo_core.sketch import _extract_config_heuristic
+
+        _mix_project(tmp_path)
+        _write(tmp_path / "deps" / "foo" / "mix.exs", (
+            "defmodule Foo.MixProject do\n  def project, do: [app: :foo, version: \"9.9.9\"]\nend\n"
+        ))
+        _write(tmp_path / "deps" / "foo" / "package.json", '{"name": "foo-dep"}')
+        _write(tmp_path / "apps" / "web" / "package.json", '{"name": "web"}')
+        heuristic = "\n".join(_extract_config_heuristic(tmp_path))
+        assert "deps/foo" not in heuristic and "apps/web" in heuristic
 
 
 # ---------------------------------------------------------------------------

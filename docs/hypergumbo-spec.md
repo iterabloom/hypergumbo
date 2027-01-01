@@ -74,7 +74,6 @@ For goals that were considered and rejected, see [Appendix D](#appendix-d-capsul
 ### Install
 * `pipx install hypergumbo` (primary, includes all language analyzers)
 * `pip install hypergumbo` (secondary)
-* `pip install hypergumbo[embeddings]` (optional embedding-based config extraction)
 * `hypergumbo install-backend NAME` after either (a type-checker backend: scip-python, scip-typescript, scip-go, scip-java or rust-analyzer). **SAFETY: rust-analyzer executes `build.rs` and proc macros, and scip-java executes the Maven or Gradle build**, as arbitrary code on your machine. These are the two hypergumbo passes that execute analyzed code — every other analyzer only parses — and neither starts without a yes for the repository ([Backend trust grants](#backend-trust-grants)).
 
 ### Commands
@@ -271,13 +270,10 @@ accept `--quiet`, and the installers accept `--check` to report status without
 changing the environment.
 
 🟩 **`hypergumbo add-extras [--check] [--skip COMPONENTS]`** / **`hypergumbo remove-extras [--skip COMPONENTS]`** —
-all optional extras at once (grammars, gitleaks, embeddings, and every type-checker backend). What the machine cannot have is skipped with a reason in the summary and is no failure; a failed install, such as a download that does not match its hash, exits 1. `remove-extras` removes a backend only if hypergumbo installed it.
+all optional extras at once (grammars, gitleaks, and every type-checker backend). What the machine cannot have is skipped with a reason in the summary and is no failure; a failed install, such as a download that does not match its hash, exits 1. `remove-extras` removes a backend only if hypergumbo installed it.
 🟩 **`hypergumbo install-backend NAME... [--check]`** — both halves of a type-checker backend (ADR-0045 ruling 9): its `hypergumbo-lang-*` package, through pip, and its program, under `$XDG_DATA_HOME/hypergumbo/backends` (default `~/.local/share/...`) with a private Node.js, JDK, Rust or Go toolchain when the machine has no suitable one. Programs are pinned by SHA-256 (`hypergumbo_core.backend_install`; the npm packages by a lockfile in `backend_locks/`; scip-go is built by `go install` from modules whose hashes are listed there). That folder's `bin` is the last place a backend is looked for, so one the user installed wins. Rust without a C compiler is asked about before the first download; with no terminal the command exits 2.
 🟩 **`hypergumbo build-grammars [--check]`** — build the from-source tree-sitter
 grammars (Lean, Wolfram, Circom) from the C sources vendored as `hypergumbo-core` package data (`hypergumbo_core/vendor/`, so a PyPI install has them; INV-bazoz) — offline except for the build tools `pip` may fetch; needs a C/C++ compiler; see [§4](#4-supported-stacks).
-🟩 **`hypergumbo install-embeddings [--check]`** / **`hypergumbo uninstall-embeddings [--all]`** — the
-`sentence-transformers` stack used by embedding-based config extraction and README description extraction, and the
-model it loads (analysis never downloads it).
 🟩 **`hypergumbo install-gitleaks [--check]`** / **`hypergumbo uninstall-gitleaks`** — the secret scanner.
 🟩 **`hypergumbo install-rust-analyzer [--check]`** / **`hypergumbo uninstall-rust-analyzer`** — installs
 rust-analyzer via rustup for the SCIP backend. **That backend executes `build.rs`**
@@ -329,8 +325,6 @@ Disable tier-based weighting in Key Symbols ranking (use raw centrality instead)
 | `HYPERGUMBO_MAX_THREADS` | one per CPU | The most threads the analyzer pool and each linker group may use. It changes how many run, never the output. A value that is not a positive whole number is ignored. |
 | `HYPERGUMBO_WORKER_STALL_SECONDS` | `120` | How long a forked worker's CPU time may stand still, with nothing sent, before it is stopped and its share runs in the main process (`0`: never stop one). Read from `/proc`; elsewhere no worker is stopped. A value that is not a number stops an analysing command with exit 2. |
 | `MALLOC_ARENA_MAX` | unset (glibc's own) | Not hypergumbo's: glibc reads it at process start. `MALLOC_ARENA_MAX=2` is recommended for large trees: the analyzer and linker thread pools otherwise leave memory freed in per-thread arenas that later phases cannot reuse, and peak resident size grows by their sum (443 → 387 MB on a 1,914-file tree; more on larger ones). hypergumbo does not set it itself, which would take a native-library call. |
-| `HYPERGUMBO_VERBOSE` | unset | Set (to any value) to emit `[embed] …` progress logging to stderr during embedding-based config extraction. |
-| `HF_HUB_OFFLINE` | managed | hypergumbo sets this to `1` automatically before every runtime embedding-model load, so runtime CLI subcommands make no outbound HuggingFace Hub requests (the `runtime-cli-no-network` claim). `local_files_only=True` alone does not stop HF Hub's metadata API, the xet cache-freshness ping, or the `transformers` safetensors background thread — only `HF_HUB_OFFLINE=1` does. Analysis never downloads a model: an uncached model degrades the sketch, and `install-embeddings` (which lifts this setting for its own download) is where the weights come from (INV-gujus). You may also export `HF_HUB_OFFLINE=1` yourself to force offline mode globally; a value that leaves it off (`0`, `false`, `no`) is replaced with `1` for the run. |
 
 ### Backend trust grants
 
@@ -493,8 +487,6 @@ Hypergumbo supports 100+ languages via tree-sitter grammars (see [LANGUAGES.md](
 * **Grammar sources**: Most grammars are installed as individual PyPI packages (e.g., `tree-sitter-javascript`). The rest (Elixir, COBOL, Dart, LaTeX, R and Agda among them) come from `tree-sitter-language-pack`, which every language package that loads it declares; a catalog pass's `requires` names the distribution its grammar comes from. Agda takes the pack's build of tree-sitter-agda, a later upstream commit than the `tree-sitter-agda` 1.3.3 wheel, whose layout scanner dropped or mis-scoped the declaration after a one-entry layout block.
 * **Build-from-source grammars**: Lean, Wolfram, Circom built from source in CI for languages lacking PyPI packages
 * **Fallback**: If a specific grammar fails to load, that language is skipped with explicit `limits.skipped_languages[]` logging
-* **Optional extras**:
-  - `[embeddings]`: sentence-transformers for embedding-based config extraction
 
 ### Build strategy
 * Tree-sitter grammars with PyPI wheels are installed directly as dependencies
@@ -1707,7 +1699,7 @@ Markdown output to stdout (not a file). This is the default output mode. Designe
 | 3 | 🟩 Structure | Tree built from important files, with a LOC column; counts cover files with a detected symbol, and a note under the tree says so |
 | 4 | 🟩 Frameworks | Detected frameworks/libraries |
 | 5 | 🟩 Tests | Test file count, frameworks, coverage estimate |
-| 6 | 🟩 Configuration | Config file excerpts (heuristic + semantic) |
+| 6 | 🟩 Configuration | What the manifests, build and test files state, by fixed rules |
 | 7 | 🟩 Entry Points | CLI commands, HTTP routes |
 | 8 | 🟩 Data Models | ORM models, entities, core data structures |
 | 9 | 🟩 Source Files | File listing by importance density |
@@ -2034,8 +2026,6 @@ Reproducibility has two dimensions: **caching** ensures that re-running analysis
   ```
   ~/.cache/hypergumbo/
   └── <repo-fingerprint>/
-      ├── embeddings/
-      │   └── embed_<file-content-hash>.npy
       └── results/
           └── <state-hash>/
               └── <analyzer-identity>/
@@ -2046,9 +2036,8 @@ Reproducibility has two dimensions: **caching** ensures that re-running analysis
   * **Repo fingerprint** (stable identity): hash of remote origin URL + first commit SHA (git repos) or absolute path (non-git). Shared across checkouts of the same repo.
   * **State hash** (point-in-time snapshot): hash of HEAD SHA + diff of tracked changes + untracked source file metadata. Changes when any file is modified.
   * **Analyzer identity** (WI-panih): keys on `__version__` + a content hash of the installed `hypergumbo_*` packages, so stable and dev-editable installs don't poison each other's results.
-  * **Embedding cache**: keyed by individual file content hash; shared across all repo states since embeddings depend only on file content.
 * Cache invalidation: state hash changes when any analyzed file content changes (including dirty git files)
-* Cache format: JSON for analysis results, NumPy `.npy` for embeddings
+* Cache format: JSON
 * Management:
   * `hypergumbo cache-status [--per-repo]` — total size, age range, and (with `--per-repo`) per-repo size / entry-count / last-used breakdown sorted by size desc.
   * `hypergumbo cache-clear [--older-than N] [--dry-run] [--repo FINGERPRINT [--keep-latest N]]` — `--repo` restricts deletion to one repo's subtree; `--repo` + `--keep-latest N` keeps the N newest state-hash entries under `<repo>/results/` and prunes the rest.

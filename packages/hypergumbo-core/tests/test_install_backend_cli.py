@@ -8,7 +8,7 @@ import pytest
 
 from hypergumbo_core import backend_consent, backend_install, backend_presence, c_compiler, cli
 
-OTHERS = "grammars,gitleaks,embeddings"
+OTHERS = "grammars,gitleaks"
 
 
 class Installer:

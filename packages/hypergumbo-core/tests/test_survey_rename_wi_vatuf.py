@@ -21,7 +21,7 @@ import pytest
 from hypergumbo_core.survey_io import CANONICAL_SURVEY_FILENAME
 from hypergumbo_core.cli import build_parser, cmd_run, main
 from hypergumbo_core.sketch import _peek_cached_results
-from hypergumbo_core.sketch_embeddings import _get_results_cache_dir
+from hypergumbo_core.repo_cache import _get_results_cache_dir
 from hypergumbo_core.test_masking import find_latest_behavior_map
 
 
@@ -147,10 +147,10 @@ def test_peek_cached_results_still_finds_legacy_results_json(tmp_path: Path) -> 
 
 def test_find_latest_behavior_map_finds_survey_json(tmp_path: Path) -> None:
     with patch(
-        "hypergumbo_core.sketch_embeddings._get_repo_fingerprint",
+        "hypergumbo_core.repo_cache._get_repo_fingerprint",
         return_value="fp",
     ), patch(
-        "hypergumbo_core.sketch_embeddings._get_xdg_cache_base",
+        "hypergumbo_core.repo_cache._get_xdg_cache_base",
         return_value=tmp_path,
     ):
         analyzer_dir = tmp_path / "fp" / "results" / "state" / "analyzer1"

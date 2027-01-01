@@ -1,18 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Which README text can be a project's description, stated once.
 
-The sketch opens with a one-paragraph description drawn from the README. Two
-extractors find it: a heuristic (the first paragraph after the title) and an
-embedding scorer that runs first whenever sentence-transformers is installed.
-Each used to decide for itself which lines were candidates, and they
-disagreed: the heuristic skipped every Markdown blockquote, the scorer skipped
-none, so a callout such as ``> Requires Python 3.10+.`` came out as the last
-sentence of the description, marker included, on every machine with the
-embedding extra and on none without it.
-
-Both extractors now read the README through :func:`description_lines`, so a
-line is a candidate for both or for neither, and both results pass through
-:func:`plain_inline`, so neither prints markup.
+The sketch opens with a one-paragraph description drawn from the README, the
+paragraph :func:`find_description` picks. It reads the README through
+:func:`description_lines`, which says which lines are candidates at all, and
+what it picks passes through :func:`plain_inline`, so no markup is printed.
 
 The rule
 --------
@@ -39,8 +31,8 @@ over a fenced code block (``Output:``, ``Usage:``, ``Install with:``). It is
 about the block, not the project, and is blanked too. A sentence that ends
 with a colon inside a longer paragraph, or over a list, is prose and stays.
 
-Choosing the paragraph without the scorer
-------------------------------------------
+Choosing the paragraph
+----------------------
 :func:`find_description` takes the first paragraph under the title. A later one
 takes its place when the first does not say what the project is and the later
 one does: it opens with the project's name and "is", "provides" or the like
@@ -56,8 +48,8 @@ Not covered: Org-mode ``#+begin_quote`` and ``#+begin_note`` blocks, and
 plain-text READMEs, which have no callout syntax to recognise.
 
 A callout's lines are blanked, not removed, so line numbers and paragraph
-breaks stay where the extractors expect them. Text inside a fenced code block
-is left alone: neither extractor reads it as prose.
+breaks stay where they were. Text inside a fenced code block is left alone: it is not
+read as prose.
 """
 
 from __future__ import annotations

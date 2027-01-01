@@ -10,16 +10,6 @@ from hypergumbo_core.schema import SCHEMA_VERSION
 from hypergumbo_core.identity_schemes import REPO_FINGERPRINT_PREFIX
 
 
-def _has_sentence_transformers() -> bool:
-    """Check if sentence-transformers is installed."""
-    try:
-        import sentence_transformers
-        del sentence_transformers
-        return True
-    except ImportError:
-        return False
-
-
 def _has_hypergumbo_meta() -> bool:
     """Check if hypergumbo meta-package is installed."""
     try:
@@ -343,47 +333,6 @@ def test_cli_run_prints_budget_files_in_summary(tmp_path: Path) -> None:
     assert str(out_path) in result.stdout
 
 
-@pytest.mark.skipif(
-    not _has_sentence_transformers(),
-    reason="sentence-transformers not installed"
-)
-def test_run_behavior_map_stores_sketch_precomputed(tmp_path: Path) -> None:
-    """Test that run_behavior_map stores sketch_precomputed data.
-
-    This test requires sentence-transformers because it tests the HYBRID
-    config extraction mode which uses embeddings.
-    """
-    from hypergumbo_core.cli import run_behavior_map
-
-    # Create a mini project with config file and README
-    (tmp_path / "main.py").write_text("def hello(): pass\n")
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "testproj"\n')
-    (tmp_path / "README.md").write_text("# Test\n\nThis is a test project.\n")
-
-    out_path = tmp_path / "results.json"
-    run_behavior_map(tmp_path, out_path, budgets="none")
-
-    data = json.loads(out_path.read_text())
-
-    # Check that sketch_precomputed is stored
-    assert "sketch_precomputed" in data
-    precomputed = data["sketch_precomputed"]
-
-    # Check config_info (should have project name)
-    assert "config_info" in precomputed
-    assert "testproj" in precomputed["config_info"]
-
-    # The consumer-less `vocabulary` field is not emitted (INV-padoz).
-    assert "vocabulary" not in precomputed
-
-    # Check readme_description (should have extracted text)
-    assert "readme_description" in precomputed
-    # May be None or a string (embedding vs heuristic fallback)
-    assert precomputed["readme_description"] is None or isinstance(
-        precomputed["readme_description"], str
-    )
-
-
 def test_run_behavior_map_with_extra_excludes(tmp_path: Path) -> None:
     """extra_excludes should be combined with DEFAULT_EXCLUDES for the file index."""
     from hypergumbo_core.cli import run_behavior_map
@@ -569,7 +518,7 @@ def test_discover_input_file_returns_cache_dir_hit(
     after a run (INV-somup), so this branch is exercised directly here to keep
     the warm cache-dir hit covered."""
     from hypergumbo_core import cli
-    from hypergumbo_core.sketch_embeddings import _get_results_cache_dir
+    from hypergumbo_core.repo_cache import _get_results_cache_dir
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     repo = tmp_path / "repo"
@@ -613,3 +562,31 @@ def test_discover_input_file_still_finds_legacy_results_json_at_repo_root(
     legacy.write_text("{}")
 
     assert cli._discover_input_file(repo) == legacy
+
+
+def test_run_behavior_map_stores_sketch_precomputed(tmp_path: Path) -> None:
+    """The survey keeps the configuration text and the description for the sketch."""
+    from hypergumbo_core.cli import run_behavior_map
+
+    # Create a mini project with config file and README
+    (tmp_path / "main.py").write_text("def hello(): pass\n")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "testproj"\n')
+    (tmp_path / "README.md").write_text("# Test\n\nThis is a test project.\n")
+
+    out_path = tmp_path / "results.json"
+    run_behavior_map(tmp_path, out_path, budgets="none")
+
+    data = json.loads(out_path.read_text())
+
+    # Check that sketch_precomputed is stored
+    assert "sketch_precomputed" in data
+    precomputed = data["sketch_precomputed"]
+
+    # Check config_info (should have project name)
+    assert "config_info" in precomputed
+    assert "testproj" in precomputed["config_info"]
+
+    # The consumer-less `vocabulary` field is not emitted (INV-padoz).
+    assert "vocabulary" not in precomputed
+
+    assert precomputed["readme_description"] == "This is a test project."

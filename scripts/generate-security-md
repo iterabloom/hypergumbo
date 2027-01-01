@@ -407,7 +407,7 @@ def _render_observed_manifest_section() -> list[str]:
         "dependency or a C extension. Its scope is exactly what it ran: "
         f"``sketch`` on the {len(corpus_rows)} repositories, ``survey`` and "
         f"``slice`` on {', '.join(f'``{n}``' for n in sliced) or 'none'}, no "
-        "``install-*`` command, no backend, no embeddings, no tracker, no "
+        "``install-*`` command, no backend, no tracker, no "
         "terminal. Reads are not recorded. "
         "[`docs/io-manifest/README.md`](docs/io-manifest/README.md) explains "
         "the tokens and what to do when a release fails against the file."

@@ -357,14 +357,6 @@ Prereleases are:
 ./scripts/tag-release VERSION      # Tags after merge
 ```
 
-### Coverage Failure in CI (98-99%)
-
-**Symptom:** Tests pass locally with 100% but fail in CI with ~99%
-
-**Cause:** `sentence-transformers` (1GB+ with PyTorch) may not install on small CI runners, causing embedding-related code paths to be skipped.
-
-**Solution:** This is handled automatically. The workflow uses `.coveragerc.no-embeddings` when embeddings are unavailable.
-
 ### pip-audit Fails on Non-PyPI Packages
 
 **Symptom:** `pip-audit --strict` fails with warnings about packages not on PyPI

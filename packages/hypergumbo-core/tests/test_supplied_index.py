@@ -27,7 +27,7 @@ from hypergumbo_core.linkers.registry import LinkerContext
 from hypergumbo_core import partial_install_warnings
 from hypergumbo_core.profile import RepoProfile, LanguageStats
 from hypergumbo_core.scip._generated import scip_pb2
-from hypergumbo_core.sketch_embeddings import _get_results_cache_dir
+from hypergumbo_core.repo_cache import _get_results_cache_dir
 from hypergumbo_core.supplied_index import (
     PRODUCERS,
     SUPPLIED_INDEX_ENV_VAR,

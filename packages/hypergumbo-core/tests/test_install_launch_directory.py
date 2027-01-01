@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """An install command runs the installed pip, never a module of the directory it is typed in.
 
-The filed repro: ``hypergumbo uninstall-embeddings --quiet`` typed in a
-directory holding ``pip.py`` ran that file with pip's arguments and exited 0.
+``hypergumbo remove-extras --quiet`` typed in a directory holding
+``pip.py`` must not run that file with pip's arguments.
 ``python -m <module>`` and ``python -c <code>`` put the working directory
 first on ``sys.path``, the install commands start this interpreter in both
 forms, and a child inherits its parent's working directory, which is where
@@ -92,26 +92,12 @@ def launches(monkeypatch: pytest.MonkeyPatch) -> list[Launch]:
 
 def _add_extras(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, "_is_grammars_available", lambda: False)
-    monkeypatch.setattr(cli, "_embeddings_ready", lambda: False)
-    monkeypatch.setattr(cli, "_embedding_models_cached", lambda: False)
     cli.main(["add-extras", "--quiet", "--skip", "gitleaks," + ",".join(BACKENDS)])
 
 
 def _remove_extras(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, "_is_grammars_available", lambda: True)
-    monkeypatch.setattr(cli, "_embeddings_ready", lambda: True)
     cli.main(["remove-extras", "--quiet", "--skip", "gitleaks," + ",".join(BACKENDS)])
-
-
-def _install_embeddings(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli, "_is_embeddings_available", lambda: False)
-    monkeypatch.setattr(cli, "_embedding_models_cached", lambda: False)
-    cli.main(["install-embeddings", "--quiet"])
-
-
-def _uninstall_embeddings(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli, "_is_embeddings_available", lambda: True)
-    cli.main(["uninstall-embeddings", "--quiet", "--all"])
 
 
 def _build_grammars(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -130,19 +116,9 @@ def _install_backend(monkeypatch: pytest.MonkeyPatch) -> None:
 _COMMANDS: dict[str, tuple[Callable[[pytest.MonkeyPatch], None], dict[str, int]]] = {
     "add-extras": (_add_extras, {
         "build_grammars.build_grammar": len(build_grammars.SOURCE_GRAMMARS),
-        "extras._install_embeddings_impl": 1,
-        "extras._fetch_embedding_models": 1,
     }),
     "remove-extras": (_remove_extras, {
         "extras._uninstall_grammars": 1,
-        "extras._uninstall_embeddings_impl": 1,
-    }),
-    "install-embeddings": (_install_embeddings, {
-        "extras.cmd_install_embeddings": 1,
-        "extras._fetch_embedding_models": 1,
-    }),
-    "uninstall-embeddings --all": (_uninstall_embeddings, {
-        "extras.cmd_uninstall_embeddings": 4,
     }),
     "install-backend": (_install_backend, {"backend_install.install_backend": 1}),
     "build-grammars": (_build_grammars, {

@@ -22,7 +22,6 @@ from ..gitleaks import (
 )
 from ..safety_zones import SafetyZoneViolation, cache_write, tmp_artifact_rmtree
 from ..sketch import (
-    ConfigExtractionMode,
     SketchStats,
     display_representativeness_table,
     generate_sketch,
@@ -264,21 +263,8 @@ def cmd_sketch(args: argparse.Namespace) -> int:
     # Detect and filter locale documentation directories
     _setup_locale_filtering(repo_root, locale)
 
-    # Convert string mode to enum
-    mode_str = getattr(args, "config_extraction_mode", "hybrid")
-    config_mode = {
-        "heuristic": ConfigExtractionMode.HEURISTIC,
-        "embedding": ConfigExtractionMode.EMBEDDING,
-        "hybrid": ConfigExtractionMode.HYBRID,
-    }.get(mode_str, ConfigExtractionMode.HYBRID)
-
-    # Get embedding-related parameters
-    max_config_files = getattr(args, "max_config_files", 15)
-    fleximax_lines = getattr(args, "fleximax_lines", 100)
-    max_chunk_chars = getattr(args, "max_chunk_chars", 800)
     language_proportional = getattr(args, "language_proportional", False)
     show_progress = getattr(args, "progress", False)
-    readme_debug = getattr(args, "readme_debug", False)
     with_source = getattr(args, "with_source", False)
 
     # Load cached results if --input is provided
@@ -314,38 +300,10 @@ def cmd_sketch(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
 
-    # If --readme-debug, show README extraction debug info before sketch
-    if readme_debug:
-        from ..sketch import _find_readme_path
-        from ..sketch_embeddings import (
-            ReadmeExtractionDebug,
-            extract_readme_description_embedding,
-        )
-
-        readme_path = _find_readme_path(repo_root)
-        if readme_path:
-            result = extract_readme_description_embedding(readme_path, debug=True)
-            if result:
-                # debug=True always yields a ReadmeExtractionDebug (never the
-                # str form); the union return type can't express that the
-                # concrete type depends on the debug flag.
-                assert isinstance(result, ReadmeExtractionDebug)
-                print("README Extraction Debug:", file=sys.stderr)
-                print(f"  Description: {result.description!r}", file=sys.stderr)
-                print(f"  k-scores: {result.k_scores}", file=sys.stderr)
-                print(f"  Final k: {result.final_k}", file=sys.stderr)
-                print(f"  Stopped early: {result.stopped_early}", file=sys.stderr)
-                if result.quality_drop is not None:
-                    print(f"  Quality drop: {result.quality_drop:.1%}", file=sys.stderr)  # pragma: no cover - only set on early stop
-                print(f"  Lines processed: {result.lines_processed}", file=sys.stderr)
-                print(f"  Elapsed: {result.elapsed_seconds:.2f}s", file=sys.stderr)
-                print(file=sys.stderr)
-        else:
-            print("README Extraction Debug: No README found", file=sys.stderr)
 
     # Get cache directory for artifact discovery (under the key this run's
     # excludes select, WI-tisuj)
-    from ..sketch_embeddings import _get_results_cache_dir
+    from ..repo_cache import _get_results_cache_dir
     try:
         cache_dir = _get_results_cache_dir(repo_root, extra_excludes=extra_excludes)
     except Exception:  # pragma: no cover - cache discovery errors
@@ -369,11 +327,7 @@ def cmd_sketch(args: argparse.Namespace) -> int:
         exclude_tests=exclude_tests,
         first_party_priority=first_party_priority,
         extra_excludes=extra_excludes,
-        config_extraction_mode=config_mode,
         verbose=verbose,
-        max_config_files=max_config_files,
-        fleximax_lines=fleximax_lines,
-        max_chunk_chars=max_chunk_chars,
         language_proportional=language_proportional,
         progress=show_progress,
         cached_results=cached_results,
@@ -454,11 +408,7 @@ def cmd_sketch(args: argparse.Namespace) -> int:
         comparison_kwargs = {
             "first_party_priority": first_party_priority,
             "extra_excludes": extra_excludes,
-            "config_extraction_mode": config_mode,
             "verbose": False,
-            "max_config_files": max_config_files,
-            "fleximax_lines": fleximax_lines,
-            "max_chunk_chars": max_chunk_chars,
             "language_proportional": language_proportional,
             "progress": False,
             "cached_results": cached_results,
@@ -510,7 +460,6 @@ def cmd_sketch(args: argparse.Namespace) -> int:
 
     # Gather artifacts that were generated
     artifacts: list[Path] = []
-    embeddings_dir: Path | None = None
 
     if cache_dir is not None:
         try:
@@ -522,15 +471,6 @@ def cmd_sketch(args: argparse.Namespace) -> int:
             # Add cached sketch file to artifacts
             if sketch_cache_path is not None and sketch_cache_path.exists():
                 artifacts.append(sketch_cache_path)
-
-            # Check for embeddings directory
-            # cache_dir is
-            # `<fingerprint>/results/<state_hash>/<analyzer_identity>`,
-            # so the walk back to `<fingerprint>` is three parents (WI-panih).
-            fingerprint_dir = cache_dir.parent.parent.parent
-            embed_dir = fingerprint_dir / "embeddings"
-            if embed_dir.exists() and any(embed_dir.iterdir()):  # pragma: no cover
-                embeddings_dir = embed_dir  # only when embeddings cached
         except Exception:  # pragma: no cover - cache inspection errors
             pass
 
@@ -540,7 +480,6 @@ def cmd_sketch(args: argparse.Namespace) -> int:
         "sketch",
         artifacts=artifacts if artifacts else None,
         stdout_output=True,
-        embeddings_dir=embeddings_dir,
         cached_artifacts=pre_existing_results,
     )
 

@@ -133,8 +133,7 @@ does not use hypergumbo.
 What to check, by family:
 
 - **network:** a download happens only from an install command (`install-gitleaks`, `install-backend`,
-  `install-embeddings`, `add-extras`). Where an embedding model is loaded during analysis, it is loaded from the local
-  cache only and never fetched.
+  `add-extras`).
 - **process:** each program started is the one the row names, and the program and its options are fixed by hypergumbo,
   not read from the analysed repository, unless the row says so. Read the target column of each analysis backend: two
   of them run the analysed repository's own code (rust-analyzer its `build.rs` and proc macros, scip-java its Maven or

@@ -31,7 +31,7 @@ uninstall commands with HOME in scratch and subprocess + urlopen stubbed. A
 command observed executing an entry's line that the entry does not list fails.
 It sees what the graph cannot resolve (dynamic dispatch, common method names);
 it cannot see a branch no variant takes. Tools the runner lacks
-(rust-analyzer, gitleaks, rustup, sentence-transformers: ``STAND_IN_TOOLS``) get
+(rust-analyzer, gitleaks, rustup: ``STAND_IN_TOOLS``) get
 STAND-INS: the question is whether hypergumbo's own line runs, not what the tool
 answers. A tool the CLI looks up on PATH with no stand-in stops its variant
 early on a runner without it, which is how install-rust-analyzer and add-extras
@@ -146,10 +146,8 @@ class Cut:
         return "*" in self.scope or root in self.scope
 
 
-_EXTRAS_INSTALL = ("hypergumbo_core.commands.extras:_install_grammars", "hypergumbo_core.gitleaks:install_gitleaks",
-                   "hypergumbo_core.commands.extras:_install_embeddings_impl")
-_EXTRAS_UNINSTALL = ("hypergumbo_core.commands.extras:_uninstall_grammars", "hypergumbo_core.gitleaks:uninstall_gitleaks",
-                     "hypergumbo_core.commands.extras:_uninstall_embeddings_impl")
+_EXTRAS_INSTALL = ("hypergumbo_core.commands.extras:_install_grammars", "hypergumbo_core.gitleaks:install_gitleaks")
+_EXTRAS_UNINSTALL = ("hypergumbo_core.commands.extras:_uninstall_grammars", "hypergumbo_core.gitleaks:uninstall_gitleaks")
 
 #: Judged over-reaches. Each was contradicted by a traced run (the cron re-checks
 #: that) and is a runtime condition the graph cannot read.
@@ -752,33 +750,6 @@ def trace_env(trace_dir: Path, sites_json: Path, base: dict | None = None) -> di
     return env
 
 
-_STAND_IN_ST = '''"""Stand-in sentence_transformers: hypergumbo's line runs, nothing loads.
-
-HG_STAND_IN_MODEL_MISSING=1: a cache-only load raises as the real library does
-when the weights are absent, so the loader's miss branch runs too.
-"""
-import os
-
-
-class SentenceTransformer:
-    def __init__(self, name, *a, **k):
-        if k.get("local_files_only") and os.environ.get("HG_STAND_IN_MODEL_MISSING") == "1":
-            raise OSError(f"stand-in: {name} is not in the local cache")
-        self.name = name
-    def encode(self, texts, *a, **k):
-        n = 1 if isinstance(texts, str) else len(texts)
-        try:
-            import numpy as np
-            out = np.zeros((n, 8), dtype="float32")
-        except ImportError:  # the contract test's container may have no numpy
-            out = [[0.0] * 8 for _ in range(n)]
-        return out[0] if isinstance(texts, str) else out
-    def get_sentence_embedding_dimension(self):
-        return 8
-__version__ = "5.7.0"
-'''
-
-
 #: Executables the CLI looks up on PATH before acting, and a stand-in for each.
 #: ``rustup`` (WI-fakil): install-rust-analyzer asks for it before its stubbed
 #: subprocess call, so without one the cron runner, which has no rustup, ran
@@ -812,34 +783,26 @@ _STAND_IN_SCRIPTS = {
     "scip-go": _STAND_IN_SCIP_JAVA,
     "go": '#!/bin/sh\necho "go version go0.0.0 stand-in/stand-in"\n',
 }
-#: Every tool a stand-in exists for, the Python module included.
-STAND_IN_TOOLS = (*_STAND_IN_SCRIPTS, "sentence_transformers")
+#: Every tool a stand-in exists for.
+STAND_IN_TOOLS = tuple(_STAND_IN_SCRIPTS)
 
 
 def _missing_tools(force_stand_ins: bool) -> set[str]:
     """The stand-in tools this runner lacks (all of them with ``force_stand_ins``)."""
-    missing = {t for t in _STAND_IN_SCRIPTS if force_stand_ins or shutil.which(t) is None}
-    if force_stand_ins or importlib.util.find_spec("sentence_transformers") is None:
-        missing.add("sentence_transformers")
-    return missing
+    return {t for t in _STAND_IN_SCRIPTS if force_stand_ins or shutil.which(t) is None}
 
 
-def make_stand_ins(where: Path, missing) -> dict[str, Path]:
-    """Stand-ins for the tools a runner lacks; ``{"bin": dir, "py": dir}``."""
-    bin_dir, py_dir = where / "bin", where / "py"
+def make_stand_ins(where: Path, missing) -> Path:
+    """The directory of stand-ins for the tools a runner lacks, to put on PATH."""
+    bin_dir = where / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
-    py_dir.mkdir(parents=True, exist_ok=True)
     scripts = _STAND_IN_SCRIPTS
     for name, body in scripts.items():
         if name in missing:
             p = bin_dir / name
             p.write_text(body)
             p.chmod(0o755)
-    if "sentence_transformers" in missing:
-        pkg = py_dir / "sentence_transformers"
-        pkg.mkdir(exist_ok=True)
-        (pkg / "__init__.py").write_text(_STAND_IN_ST)
-    return {"bin": bin_dir, "py": py_dir}
+    return bin_dir
 
 
 def _sites_map(root: Path) -> tuple[dict, dict]:
@@ -884,12 +847,11 @@ def _variants(scratch: str) -> list[tuple]:
     tiny = {"HYPERGUMBO_CACHE_MAX_GB": "0.0000001", "HYPERGUMBO_SOFT_DELETE_SURVEYS_GB": "0.0000001",
             "HYPERGUMBO_SOFT_DELETE_SKETCHES_GB": "0.0000001"}
     no_backend = "hypergumbo_core.backend_presence:is_backend_installed=False"
-    not_ready = ("hypergumbo_core.cli:_is_grammars_available=False;hypergumbo_core.cli:_embeddings_ready=False;"
+    not_ready = ("hypergumbo_core.cli:_is_grammars_available=False;"
                  "hypergumbo_core.cli:is_gitleaks_available=False;" + no_backend)
     ready = not_ready.replace("=False", "=True")
     v = [
         ("sketch", ["sketch", "."], "cold", {}, ""),
-        ("sketch-embedding", ["sketch", ".", "--config-extraction", "embedding"], "cold", {}, ""),
         ("sketch-input", ["sketch", ".", "--input", f"{S}/in.json"], "warm", {}, ""),
         ("survey-cache", ["survey", "."], "cold", {}, ""),
         ("survey-out", ["survey", ".", "--out", f"{S}/o/survey.json"], "cold", {}, ""),
@@ -904,10 +866,6 @@ def _variants(scratch: str) -> list[tuple]:
         ("search-evict", ["search", "foo", "."], "evict", tiny, ""),
         ("slice-files", ["slice", "--files", f"{S}/changed.txt", "--output", f"{S}/o/files.txt", "."], "cold", {}, ""),
         ("search-minimal", ["search", "foo", ".", "--minimal"], "cold", {}, ""),
-        # The model-missing branch of the cache-only loader (with the real
-        # library, whichever of the two branches the runner's HF cache allows).
-        ("sketch-model-missing", ["sketch", "."], "cold", {"HG_STAND_IN_MODEL_MISSING": "1"}, ""),
-        ("search-model-missing", ["search", "foo", "."], "cold", {"HG_STAND_IN_MODEL_MISSING": "1"}, ""),
         ("compact", ["compact", "--input", f"{S}/in.json", "--out", f"{S}/o/compact.json"], "warm", {}, ""),
         ("backend-agreement", ["backend-agreement", f"{S}/in.json", "--out", f"{S}/o/agree.md"], "warm", {}, ""),
         ("catalog", ["catalog"], "cold", {}, ""),
@@ -932,11 +890,6 @@ def _variants(scratch: str) -> list[tuple]:
         ("uninstall-rust-analyzer", ["uninstall-rust-analyzer"], "mutate", {}, ""),
         ("install-backend", ["install-backend", *BACKENDS], "mutate", {}, no_backend),
         ("install-backend-check", ["install-backend", "--check", *BACKENDS], "mutate", {}, ""),
-        ("install-embeddings", ["install-embeddings"], "mutate", {},
-         "hypergumbo_core.cli:_is_embeddings_available=False;hypergumbo_core.cli:_embedding_models_cached=False"),
-        ("install-embeddings-check", ["install-embeddings", "--check"], "mutate", {}, ""),
-        ("uninstall-embeddings", ["uninstall-embeddings", "--all"], "mutate", {},
-         "hypergumbo_core.cli:_is_embeddings_available=True"),
         ("build-grammars", ["build-grammars"], "mutate", {}, ""),
         ("add-extras", ["add-extras"], "mutate", {}, not_ready),
         ("add-extras-check", ["add-extras", "--check"], "mutate", {}, ""),
@@ -1022,8 +975,7 @@ def run_trace(root: Path, jobs: int = 4, *, force_stand_ins: bool = False,
         stand = make_stand_ins(scratch / "stand_ins", missing)
         notes = [f"stand-ins used for: {', '.join(sorted(missing))}"] if missing else []
         base = dict(os.environ)
-        base["PATH"] = f"{stand['bin']}{os.pathsep}{base.get('PATH', '')}"
-        base["PYTHONPATH"] = os.pathsep.join(filter(None, [str(stand["py"]), base.get("PYTHONPATH")]))
+        base["PATH"] = f"{stand}{os.pathsep}{base.get('PATH', '')}"
         for k in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON", "HYPERGUMBO_SCIP_TYPESCRIPT",
                   "HYPERGUMBO_SCIP_JAVA", "HYPERGUMBO_SCIP_GO"):
             base.pop(k, None)

@@ -429,24 +429,6 @@ class TestEachSketchReaderAsksTheRule:
         assert "tok-root" in lines and "tok-deep" in lines
         assert "MIT" in lines and "Apache" in lines
 
-    def test_configuration_content(self, tmp_path: Path) -> None:
-        """The embedding mode's raw material: every manifest's whole text."""
-        from hypergumbo_core.sketch import _collect_config_content
-
-        ignored, tracked = _both(tmp_path, {
-            "package.json": '{"name": "tok-root"}', "pkg/a/package.json": '{"name": "tok-deep"}'})
-        assert _collect_config_content(ignored) == ([], set())
-        text = "".join(content for _name, content in _collect_config_content(tracked)[0])
-        assert "tok-root" in text and "tok-deep" in text
-
-    def test_configuration_content_found_by_glob(self, tmp_path: Path) -> None:
-        from hypergumbo_core.sketch import _collect_config_content_with_discovery
-
-        ignored, tracked = _both(tmp_path, {"prod.tfvars": 'db_password = "tok-secret"\n'})
-        assert _collect_config_content_with_discovery(ignored, use_discovery=False) == []
-        found = _collect_config_content_with_discovery(tracked, use_discovery=False)
-        assert [name for name, _content in found] == ["prod.tfvars"]
-
     def test_test_framework_markers(self, tmp_path: Path) -> None:
         from hypergumbo_core.sketch import _detect_test_frameworks_from_markers
 

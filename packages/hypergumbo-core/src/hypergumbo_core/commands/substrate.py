@@ -73,7 +73,7 @@ def _discover_input_file(repo_root: Path) -> Optional[Path]:
     # key: a survey run with ``-e`` lives under its own key and is never
     # what a read command finds (WI-tisuj).
     try:
-        from ..sketch_embeddings import _get_results_cache_dir
+        from ..repo_cache import _get_results_cache_dir
 
         # Looking leaves nothing behind: an empty entry is not made (WI-dojot).
         cached = find_survey_in_dir(_get_results_cache_dir(repo_root, create=False))

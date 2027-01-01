@@ -8,7 +8,7 @@ The hypergumbo results cache is keyed by:
 This module computes the ``<analyzer_identity>`` segment (the state
 segment's optional suffixes, for the resolved backend set, traced
 dependencies, catalogue channels, config files and ``--exclude``
-patterns, are added by ``sketch_embeddings._get_results_cache_dir``).
+patterns, are added by ``repo_cache._get_results_cache_dir``).
 Without it,
 two hypergumbo installs analyzing the same source tree share a cache
 entry — which is wrong because:

@@ -142,13 +142,13 @@ If these don't appear in the top 30, centrality ranking may have a bug.
 Expected IO boundaries for hypergumbo itself:
 - **fs_read**: File reads in `discovery.py`, `paths.py`, all analyzers reading source files.
 - **fs_write**: JSON output in `cli.py`, cache writes.
-- **env_read**: `os.environ` / `os.getenv` / `sys.argv` reads — concentrated in `sketch_embeddings.py` and `cli.py`. Chains include attribute-kind primitives reached via `module_attr_ref` edges.
+- **env_read**: `os.environ` / `os.getenv` / `sys.argv` reads — concentrated in `repo_cache.py` and `cli.py`. Chains include attribute-kind primitives reached via `module_attr_ref` edges.
 - **subprocess**: `build_grammars.py`, gitleaks integration, tracker sync helpers.
-- **net_send**: Tracker sync (HTTP to Forgejo API) from the tracker helpers; HuggingFace Hub download from the `install-embeddings` extras subcommand. Those are the *only* legitimate network paths — see the caveat below about network during `run`.
+- **net_send**: Tracker sync (HTTP to Forgejo API) from the tracker helpers; downloads from the install commands. Those are the *only* legitimate network paths — see the caveat below about network during `run`.
 
 If any of these categories are missing, the Python IO catalog or call-graph tracing has a gap.
 
-**Network during `hypergumbo survey` is a known defect, not an expected boundary.** The `runtime-cli-no-network` claim in `docs/hypergumbo.claims.yaml` (and the `SECURITY.md` generated from it) promises that analysis subcommands never send over the network — only `install-embeddings` may. In practice `hypergumbo survey` still makes HTTPS calls to `huggingface.co` for model metadata on every invocation, even with the model fully cached locally and even when `install-embeddings` was not run this session: `local_files_only=True` is bypassed by HF Hub metadata calls plus a background `safetensors_conversion` thread. This is tracked as **INV-dasig (P0, violated)**. So if you observe HuggingFace traffic during `run` / sketch / any non-`install-embeddings` subcommand, treat it as a *confirmation of INV-dasig*, not as a normal net_send boundary. Caveat to the caveat: `HF_HUB_OFFLINE=1` masks the traffic, so an environment with that env var set may show zero net_send even though the bug is live.
+**Network during `hypergumbo survey` is a defect, not an expected boundary.** The `runtime-cli-no-network` claim in `docs/hypergumbo.claims.yaml` (and the `SECURITY.md` generated from it) promises that analysis subcommands never send over the network; the one exception it states is the scip-java backend, when it is enabled.
 
 The same chains feed `verify-claims`: every fs_write/net_send/subprocess primitive becomes a taint sink at `trust_level=untrusted` in zone `host_fs` / `network` / `host_fs` respectively, and every env_read primitive becomes a taint source at label `host_secret`. So a missing category here implies a missing taint-flow coverage too.
 

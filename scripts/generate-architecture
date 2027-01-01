@@ -778,13 +778,13 @@ SCRIPT_CATEGORIES: dict[str, list[str]] = {
     "Development": [
         "dev-install", "build-source-grammars", "bump-version",
         "install-hooks", "tracker", "tracker-textconv", "loop-toggle",
-        "install-embeddings", "uninstall-embeddings", "stop-hook-preview",
+        "stop-hook-preview",
     ],
     "Analysis & Bakeoff": [
         "bakeoff-broad", "bakeoff-deep", "bakeoff-broad-reflect",
         "bakeoff-deep-reflect", "generate-architecture",
         "generate-schema", "analyze-artifacts", "test-leaderboard",
-        "changelog-date-bucket", "compute_probe_embeddings.py",
+        "changelog-date-bucket",
         "hypergumbo_diag.py",
     ],
     "Contribution": ["contribute", "list-my-prs"],

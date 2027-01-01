@@ -23,7 +23,7 @@ import pytest
 
 from hypergumbo_core.cli import _discover_input_file, run_survey
 from hypergumbo_core.discovery import exclude_cache_token
-from hypergumbo_core.sketch_embeddings import _get_results_cache_dir
+from hypergumbo_core.repo_cache import _get_results_cache_dir
 from hypergumbo_core.survey_io import find_survey_in_dir
 
 

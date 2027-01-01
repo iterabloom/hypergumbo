@@ -61,31 +61,6 @@
     "credited_flows": "nonzero",
     "verdict": "confirmed_with_caveats"
   },
-  "install-embeddings-no-dev-zone": {
-    "caveats": [
-      "opaque_boundary",
-      "unknown_receiver_scope"
-    ],
-    "credited_flows": "zero",
-    "verdict": "confirmed_with_caveats"
-  },
-  "install-embeddings-no-host-fs": {
-    "caveats": [
-      "opaque_boundary",
-      "unknown_receiver_scope",
-      "untyped_receiver"
-    ],
-    "credited_flows": "zero",
-    "verdict": "confirmed_with_caveats"
-  },
-  "install-embeddings-no-install-artifact": {
-    "caveats": [
-      "opaque_boundary",
-      "unknown_receiver_scope"
-    ],
-    "credited_flows": "zero",
-    "verdict": "confirmed_with_caveats"
-  },
   "install-gitleaks-no-dev-zone": {
     "caveats": [
       "opaque_boundary",

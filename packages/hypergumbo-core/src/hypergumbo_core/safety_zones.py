@@ -170,9 +170,8 @@ def _cache_zone_root() -> Path:
 
     Resolved at call time, not import time, so a test (or a user) changing
     ``XDG_CACHE_HOME`` moves the zone with it. Duplicating
-    ``sketch_embeddings._get_xdg_cache_base`` is deliberate and narrow:
-    importing it here would make this module depend on the embeddings stack
-    (and on numpy being installed) purely to learn one environment variable.
+    ``repo_cache._get_xdg_cache_base`` is deliberate and narrow:
+    that module imports this one for its writes.
     """
     import os
 
@@ -1134,7 +1133,7 @@ def repo_inspect_git(argv: list[str], **kwargs: Any) -> "subprocess.CompletedPro
     refused with ``ValueError``):
 
     * ``rev-parse HEAD`` (``repo_fingerprint``), ``rev-list --max-parents=0
-      HEAD`` and ``config --get remote.origin.url`` (``sketch_embeddings``,
+      HEAD`` and ``config --get remote.origin.url`` (``repo_cache``,
       repository identity), on every default run;
     * ``ls-tree HEAD`` and ``check-ignore --no-index -z --stdin`` (discovery's
       submodule, committed-directory and ignored-and-untracked checks), on

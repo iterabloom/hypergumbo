@@ -279,45 +279,9 @@ fs_write:
       Given a file object, only the write.
 
 net_send:
-  - module: huggingface_hub
-    functions: [snapshot_download]
-    notes: >-
-      Read in huggingface_hub 1.33.0 (_snapshot_download.py). Fetches a
-      repository's files from huggingface.co: the one call that downloads
-      hypergumbo's embedding model (sketch_embeddings.fetch_embedding_models).
-      It also WRITES them into the library's own cache ($HF_HOME, default
-      ~/.cache/huggingface). That write is the library's, as site-packages is
-      pip's, and the claim install-embeddings-no-host-fs names it in words.
-  - module: huggingface_hub._snapshot_download
-    functions: [snapshot_download]
-    notes: The same function at its defining module, as scip-python names it.
   - module: starlette.websockets.WebSocket
     methods: [send_text, send_json, send_bytes]
     notes: Tracker preview websocket; data leaves the process here.
-  - module: sentence_transformers
-    functions: [SentenceTransformer]
-    notes: >-
-      Downloads model weights from the Hugging Face hub on a cache miss.
-      This is the row that makes hypergumbo's own install-embeddings
-      network claim checkable rather than asserted.
-  - module: sentence_transformers.sentence_transformer.model
-    functions: [SentenceTransformer]
-    notes: >-
-      WI-zihuh. The same constructor at its defining module, for a backend
-      that labels the construction there.
-  - module: sentence_transformers.sentence_transformer.model.SentenceTransformer
-    functions: [load]
-    notes: >-
-      Read in sentence-transformers 5.7.0 (sentence_transformer/model.py:1021).
-      `SentenceTransformer.load(path)` constructs from a local path or a hub
-      id, the constructor's download; keyed `functions:` because it is
-      reached through the class (the tokenizers.Tokenizer note) and net_send
-      only, as the constructor row above is.
-  - module: sentence_transformers.sentence_transformer.model.SentenceTransformer
-    methods: [__init__]
-    notes: >-
-      A subclass's super().__init__() runs the same download (BaseModel's
-      constructor, reached from model.py:188).
   - module: starlette.requests.Request
     methods: [send_push_promise, send_early_hints]
     notes: >-
@@ -471,11 +435,6 @@ ipc_send:
     notes: >-
       Sends SIGTSTP to the app's own process (app.py:4646), the os.kill row
       in the shipped catalogue.
-  - module: sentence_transformers.sentence_transformer.model.SentenceTransformer
-    methods: [encode_multi_process]
-    notes: >-
-      Puts the input chunks on the worker pool's torch.multiprocessing
-      queues (model.py:809-907), the multiprocessing.Queue.put row.
 
 subprocess:
   - module: textual.app.App
@@ -544,7 +503,7 @@ net_recv:
 # surface is computation over values already in memory. Anything that opens a
 # path, reaches the network, or writes a stream is NOT here, even where its
 # I/O is fully declared above: numpy, cairosvg, onnxruntime, watchfiles,
-# sentence_transformers, tokenizers and rich.console are all absent on
+# tokenizers and rich.console are all absent on
 # purpose, because "I wrote down the I/O I know about" is a weaker claim than
 # "there is no other I/O", and only the second one belongs in this section.
 # -------------------------------------------------------------------
@@ -858,16 +817,6 @@ module_completeness:
     retrieved: "2026-08-16"
     notes: >-
       send/receive/accept carry rows above; the rest is state accessors.
-  - module: sentence_transformers
-    completeness: complete
-    retrieved: "2026-08-16"
-    notes: >-
-      SentenceTransformer carries a net_send row above (hub download on cache miss).
-  - module: sentence_transformers.SentenceTransformer
-    completeness: complete
-    retrieved: "2026-08-16"
-    notes: >-
-      encode() is pure compute over a loaded model.
   - module: tokenizers
     completeness: complete
     retrieved: "2026-08-16"
@@ -1204,28 +1153,6 @@ module_completeness:
       send_early_hints (rowed net_send); close() closes a parsed form's
       upload files. empty_receive / empty_send only raise; cookie_parser is
       string parsing.
-  - module: sentence_transformers.sentence_transformer.model
-    completeness: complete
-    retrieved: "2026-12-15"
-    types_read: "2026-12-15"
-    notes: >-
-      sentence-transformers 5.7.0, sentence_transformer/model.py. The one
-      type is SentenceTransformer; only the methods DEFINED in this file are
-      vouched for -- save, push_to_hub, start_multi_process_pool and the
-      rest of BaseModel live in sentence_transformers.base.model, fit in
-      sentence_transformer.fit_mixin, and a typed backend labels them there.
-      Rowed: the constructor and load (hub download), __init__,
-      encode_multi_process (queues to worker processes). similarity /
-      similarity_pairwise, get_*_dimension, truncate_* and
-      set_pooling_include_prompt are in memory.
-      CONDITIONAL, UNROWED: encode / encode_query / encode_document. Given
-      pool= or a LIST of devices, encode starts or feeds worker processes
-      (model.py:611-612); with show_progress_bar=None it draws a tqdm bar
-      on stderr when its logger is at INFO or DEBUG. The shipped calls --
-      sketch.py:1531, :1534, :1931 and sketch_embeddings.py:797, :1095 --
-      pass neither pool nor a device list, and sketch_embeddings' loader
-      sets the sentence_transformers logger to ERROR, so they compute in
-      process; a row would report a subprocess that does not happen.
   # textual 7.5.0. Terminal output belongs to App.run / run_async, which own
   # the driver (rowed logging); the methods of the other types change state
   # the run loop renders. Debug channels an OPERATOR opts into through the

@@ -46,17 +46,9 @@ Sections in emission order:
 4.  Frameworks — the profile's detected frameworks plus its dev/test-only
     frameworks (annotated ``(dev)``), in one alphabetical list
 5.  Tests — test frameworks + how many functions tests reach statically
-6.  Configuration — config-file callouts (``CONFIG_FILES_BY_LANG``),
-    extracted per ``config_extraction_mode``: heuristic (known-field
-    patterns), embedding (semantic line selection, plus embedding
-    discovery of config files outside ``CONFIG_FILES_BY_LANG`` via
-    ``_discover_config_files_embedding``), or hybrid (heuristic, then
-    embedding for the leftover budget). The ``sketch`` CLI defaults to
-    ``--config-extraction hybrid``; embedding modes fall back to
-    heuristic when sentence-transformers is unavailable.
-    Heuristic mode extracts no environment variables or dotenv keys;
-    embedding/hybrid (the CLI default) can surface ENV /
-    ``environment:`` lines from Dockerfile and docker-compose files.
+6.  Configuration — what the manifests, build and test files state
+    (``CONFIG_FILES_BY_LANG``), by fixed rules (``_extract_config_heuristic``).
+    No environment variable and no dotenv key is extracted.
 7.  Entry Points — CLI commands, HTTP routes, IPC handlers,
     cron / scheduler entries, grouped under the heading each kind
     declares in ``entrypoint_kinds``; one entry budget is
@@ -139,8 +131,6 @@ Behavioral flags
   mass (per-section in-degree and confidence sums plus ``has_*`` flags,
   against repo totals) for the "How Representative Is This Sketch?"
   table.
-- ``config_extraction_mode`` — heuristic / embedding / hybrid config
-  extraction for section 6 (function default heuristic).
 - ``language_proportional`` (default True) — language-stratified
   Phase-1 Key Symbols selection (avoids one language dominating on
   polyglot repos).
@@ -176,7 +166,6 @@ import contextvars
 import os
 from collections import Counter
 from contextlib import contextmanager
-from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, AbstractSet, Any, Callable, Iterable, Iterator, List, Optional, TypeVar
 
@@ -184,7 +173,6 @@ if TYPE_CHECKING:
     from .declared_test_inputs import Declaration
     from .discovery import FileIndex
 
-from . import kept_work
 from .declared_test_inputs import declared_dir_of, format_declared_disclosure
 from .discovery import (
     DEFAULT_EXCLUDES, DEPENDENCY_DIR_NAMES, find_files,
@@ -514,19 +502,6 @@ ADDITIONAL_FILES_EXCLUDES = [
 ]
 
 
-class ConfigExtractionMode(Enum):
-    """Mode for extracting config file content.
-
-    - HEURISTIC: Extract known fields using pattern matching (fast, no model)
-    - EMBEDDING: Use semantic similarity to prototype questions (requires model)
-    - HYBRID: Extract known fields first, then use embeddings for remaining budget
-    """
-
-    HEURISTIC = "heuristic"
-    EMBEDDING = "embedding"
-    HYBRID = "hybrid"
-
-
 class SketchProgress:
     """The sketch's phase names, reported into the shared ``run_status``.
 
@@ -589,20 +564,6 @@ class SketchProgress:
 
     def finish(self) -> None:
         """The ``Complete`` line is printed by ``run_status``; kept for callers."""
-
-
-# Probe system for embedding-based config extraction:
-# 1. ANSWER_PATTERNS: Example config lines that contain factual metadata
-# 2. BIG_PICTURE_QUESTIONS: Open-ended questions for architectural context
-# 3. NEGATIVE_PATTERNS: Content that is not config, scored against
-#
-# Similarity is computed as top-k mean across all probes (k=3). This requires
-# multiple probes to "agree" on relevance, reducing sensitivity to spurious
-# single-probe matches while preserving signal for underrepresented languages.
-#
-# The three lists and their embeddings live in sketch_embeddings
-# (PROBE_SETS, probe_embeddings): the texts are fixed, so the embeddings are
-# computed once by scripts/compute_probe_embeddings.py and shipped.
 
 
 # Config files to extract project metadata from
@@ -738,17 +699,6 @@ CONFIG_FILES = list(dict.fromkeys(
 # Subdirectories to check for config files (monorepo support)
 CONFIG_SUBDIRS = ["", "server", "client", "backend", "frontend", "src", "app", "api"]
 
-# Exact-name manifest files for monorepo discovery (depth 1-2 glob).
-# Derived from CONFIG_FILES, excluding glob patterns like *.csproj. A tuple in
-# declaration order, NOT a frozenset: _collect_config_content iterates it to
-# build the embedding candidate list, and the 15-file cap and first-come
-# cross-file dedup downstream turn that order into WHICH files the
-# Configuration section shows, and set (str-hash) order would make that vary
-# with PYTHONHASHSEED (INV-rikor).
-_MONOREPO_MANIFEST_NAMES: tuple[str, ...] = tuple(
-    f for f in CONFIG_FILES if "*" not in f
-)
-
 # Key dependencies to highlight (db drivers, frameworks, etc.)
 INTERESTING_DEPS = frozenset({
     # Databases
@@ -767,7 +717,7 @@ INTERESTING_DEPS = frozenset({
 # License file names to check
 LICENSE_FILES = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"]
 
-# Directories excluded from embedding-based config candidate discovery.
+# Directories whose manifests describe no part of the project.
 # These contain documentation, tests, examples, etc. — not project config.
 _CONFIG_EXCLUDE_DIRS: frozenset[str] = frozenset({
     "docs", "doc", "documentation",
@@ -777,36 +727,6 @@ _CONFIG_EXCLUDE_DIRS: frozenset[str] = frozenset({
     "fixtures", "testdata", "test_data",
     "spec", "specs",
 })
-
-# Filenames excluded from config candidates regardless of directory.
-# JSON Schema definitions match config probes but aren't project config.
-_CONFIG_EXCLUDE_NAMES: frozenset[str] = frozenset({
-    "schema.json",
-})
-
-
-def _is_config_excluded_path(rel_path: str) -> bool:
-    """Check if a relative path should be excluded from config candidates.
-
-    Excludes paths whose directory components overlap with _CONFIG_EXCLUDE_DIRS
-    or whose filename is in _CONFIG_EXCLUDE_NAMES.
-
-    Args:
-        rel_path: Relative path string (e.g., "docs/schema.json").
-
-    Returns:
-        True if the path should be excluded.
-    """
-    from pathlib import PurePosixPath
-    parts = PurePosixPath(rel_path).parts
-    # Check directory components (all but the last part, which is the filename)
-    if any(part in _CONFIG_EXCLUDE_DIRS for part in parts[:-1]):
-        return True
-    # Check filename
-    if parts and parts[-1] in _CONFIG_EXCLUDE_NAMES:
-        return True
-    return False
-
 
 def _section_header(title: str, exclude_tests: bool = False) -> str:
     """Generate a section header with optional [IGNORING TESTS] marker.
@@ -1264,1254 +1184,35 @@ def _extract_config_heuristic(
     return lines
 
 
-def _collect_config_content(
-    repo_root: Path, held_back: AbstractSet[str] = frozenset(),
-) -> tuple[list[tuple[str, str]], set[Path]]:
-    """Collect all config file content as (filename, content) pairs.
-
-    Used by embedding mode to have raw content for semantic selection.
-    Also scans depth 1-2 for monorepo manifests (e.g., packages/core/pyproject.toml).
-
-    Args:
-        repo_root: Path to repository root.
-        held_back: Agent instruction files (:func:`_held_back`), not read.
-
-    Returns:
-        Tuple of (config_content, seen_paths) where config_content is a list
-        of (prefixed_filename, content) tuples and seen_paths tracks absolute
-        paths already collected.
-    """
-    config_content: list[tuple[str, str]] = []
-    seen_paths: set[Path] = set()
-
-    for config_name in CONFIG_FILES:
-        for subdir in CONFIG_SUBDIRS:
-            config_path = repo_root / subdir / config_name if subdir else repo_root / config_name
-            if not (config_path.exists() and _described(config_path, repo_root)):
-                continue
-            if _held_back(config_path, repo_root, held_back):
-                continue
-
-            try:
-                content = config_path.read_text(encoding="utf-8", errors="replace")
-                prefix = f"{subdir}/" if subdir else ""
-                config_content.append((f"{prefix}{config_name}", content))
-                seen_paths.add(config_path.resolve())
-            except OSError:  # pragma: no cover
-                pass  # pragma: no cover
-
-    # Monorepo discovery: scan depth 1-2 for manifest files.
-    # Catches packages/core/pyproject.toml, services/api/package.json, etc.
-    # Manifest kinds go in declaration order and each kind's matches are
-    # sorted (glob yields filesystem order), mirroring
-    # _extract_config_heuristic: this list's order decides which files survive
-    # _extract_config_embedding's file cap and cross-file dedup (INV-rikor).
-    _exclude_dirs = (
-        _CONFIG_EXCLUDE_DIRS | frozenset(DEFAULT_EXCLUDES) | DEPENDENCY_DIR_NAMES
-    )
-    for manifest_name in _MONOREPO_MANIFEST_NAMES:
-        matches: list[Path] = []
-        for pattern in (f"*/{manifest_name}", f"*/*/{manifest_name}"):
-            matches.extend(repo_root.glob(pattern))
-        for match in sorted(matches):
-            if not (match.is_file() and _described(match, repo_root)):
-                continue
-            resolved = match.resolve()
-            if resolved in seen_paths:
-                continue
-            # Skip hidden dirs and excluded dirs
-            rel = match.relative_to(repo_root)
-            parts = rel.parts[:-1]  # directory components only
-            if any(p.startswith(".") or p in _exclude_dirs for p in parts):
-                continue
-            if under_content_rule_dir(repo_root, parts):
-                continue
-            if _held_back(match, repo_root, held_back):
-                continue
-            try:
-                content = match.read_text(encoding="utf-8", errors="replace")
-                config_content.append((str(rel), content))
-                seen_paths.add(resolved)
-            except OSError:  # pragma: no cover
-                pass  # pragma: no cover
-
-    return config_content, seen_paths
-
-
-def _get_repo_languages(repo_root: Path) -> set[str]:
-    """Detect languages in a repo by scanning for common file extensions."""
-    ext_to_lang = {
-        ".py": "python", ".js": "javascript", ".ts": "typescript",
-        ".go": "go", ".rs": "rust", ".java": "java", ".kt": "kotlin",
-        ".scala": "scala", ".rb": "ruby", ".php": "php",
-        ".ex": "elixir", ".exs": "elixir", ".erl": "erlang",
-        ".hs": "haskell", ".swift": "swift", ".cs": "csharp",
-        ".fs": "fsharp", ".c": "c", ".cpp": "cpp", ".cc": "cpp",
-        ".ml": "ocaml", ".clj": "clojure", ".zig": "zig",
-        ".nim": "nim", ".dart": "dart", ".jl": "julia",
-        ".groovy": "groovy",
-        ".tla": "tlaplus",
-    }
-    languages: set[str] = set()
-    try:
-        from hypergumbo_core.discovery import get_file_index
-        file_index = get_file_index()
-        if file_index is not None and file_index.repo_root == repo_root:
-            for item in file_index.all_files():
-                ext = item.suffix.lower()
-                if ext in ext_to_lang:
-                    languages.add(ext_to_lang[ext])
-                    if len(languages) > 10:  # pragma: no cover - early exit
-                        break
-        else:  # pragma: no cover - only without global FileIndex
-            # sorted: the >10 early exit makes WHICH languages are detected
-            # depend on visit order, and rglob yields filesystem order
-            for item in sorted(repo_root.rglob("*")):
-                if item.is_file() and _described(item, repo_root):
-                    ext = item.suffix.lower()
-                    if ext in ext_to_lang:
-                        languages.add(ext_to_lang[ext])
-                        if len(languages) > 10:
-                            break
-    except OSError:  # pragma: no cover
-        pass
-    return languages if languages else {"_common"}
-
-
-def _discover_config_files_embedding(
-    repo_root: Path,
-    similarity_threshold: float = 0.85,
-    max_dir_size: int = 200,
-    detected_languages: set[str] | None = None,
-) -> set[Path]:
-    """Discover potential config files using embedding similarity.
-
-    Uses language-specific probe embeddings to reduce false positives.
-    A Kotlin project won't match on "Pipfile" because Python config patterns
-    aren't included when only Kotlin is detected.
-
-    Uses sentence-transformers to find files with names similar to known
-    CONFIG_FILES patterns. This catches config files in unfamiliar formats.
-
-    Algorithm:
-    1. Compute embeddings for known CONFIG_FILES names
-    2. Collect unique filenames from repo (excluding large directories)
-    3. Find repo files with high similarity to known config file names
-    4. Return discovered files as a set
-
-    Args:
-        repo_root: Path to repository root.
-        similarity_threshold: Minimum cosine similarity to consider a match.
-        max_dir_size: Skip directories with more than this many items.
-
-    Returns:
-        Set of discovered config file paths.
-    """
-    try:
-        from .sketch_embeddings import (
-            EmbeddingsUnavailable,
-            _load_embedding_model,
-            _warn_embeddings_unavailable,
-        )
-        import numpy as np
-    except ImportError:  # pragma: no cover
-        return set()  # No discovery without sentence-transformers
-
-    # Detect languages if not provided
-    if detected_languages is None:
-        detected_languages = _get_repo_languages(repo_root)
-
-    # Build language-specific config file list
-    relevant_configs: set[str] = set()
-    for lang in detected_languages:
-        if lang in CONFIG_FILES_BY_LANG:
-            relevant_configs.update(CONFIG_FILES_BY_LANG[lang])
-    # Always include common configs
-    relevant_configs.update(CONFIG_FILES_BY_LANG.get("_common", []))
-
-    # If no language detected, fall back to all configs
-    if not relevant_configs:  # pragma: no cover
-        relevant_configs = set(CONFIG_FILES)
-
-    # Get base names (strip glob patterns). sorted: relevant_configs is a set,
-    # and every order-dependent step below must not see str-hash order.
-    known_names = []
-    for name in sorted(relevant_configs):
-        if "*" in name:  # pragma: no cover - glob patterns
-            # For patterns like "*.csproj", use the extension as semantic hint
-            known_names.append(name.replace("*", "config"))
-        else:
-            known_names.append(name)
-
-    # Collect unique filenames from repo, excluding large directories
-    repo_files: dict[str, list[Path]] = {}  # filename -> list of paths
-    try:
-        from hypergumbo_core.discovery import get_file_index
-        file_index = get_file_index()
-        if file_index is not None and file_index.repo_root == repo_root:
-            all_items = file_index.all_files()
-        else:
-            # sorted like FileIndex.all_files(): candidate order feeds the
-            # max_candidates truncation's tie-break
-            all_items = sorted(
-                f for f in repo_root.rglob("*")
-                if f.is_file() and _described(f, repo_root)
-            )
-        for item in all_items:
-            # Skip hidden directories and common non-config paths
-            parts = item.relative_to(repo_root).parts
-            if any(p.startswith(".") and p not in {".ruby-version"} for p in parts[:-1]):
-                continue  # pragma: no cover - hidden dir filtering
-            if any(p in {"node_modules", "vendor", "venv", ".venv", "__pycache__",
-                        "deps"} for p in parts):
-                continue  # pragma: no cover - common non-config dirs
-            # Generated output by its tool's evidence, never by a bare
-            # ``build``/``dist``/``target`` name (ADR-0004 point 7).
-            if under_content_rule_dir(repo_root, parts[:-1]):
-                continue  # pragma: no cover - the index already pruned these
-
-            # Check parent directory size (skip if too large)
-            parent = item.parent
-            try:
-                dir_size = sum(1 for _ in parent.iterdir())
-                if dir_size > max_dir_size:
-                    continue  # pragma: no cover - large dir filtering
-            except OSError:  # pragma: no cover
-                continue
-
-            filename = item.name
-            repo_files.setdefault(filename, []).append(item)
-    except OSError:  # pragma: no cover
-        return set()
-
-    if not repo_files:
-        return set()  # pragma: no cover
-
-    # Get unique filenames that aren't already in our language-specific configs
-    candidate_names = [
-        name for name in repo_files.keys()
-        if name not in relevant_configs
-        and not name.endswith((".md", ".txt", ".rst", ".html", ".css", ".js",
-                               ".ts", ".py", ".go", ".rs", ".java", ".c", ".h",
-                               ".cpp", ".hpp", ".rb", ".ex", ".exs"))  # Skip source files
-        and len(name) > 2  # Skip trivial names
-    ]
-
-    if not candidate_names:
-        return set()
-
-    # Pre-filter using character n-gram similarity (fast)
-    # pragma: no cover - discovery requires real repos with diverse file names
-    def ngram_similarity(s1: str, s2: str, n: int = 3) -> float:  # pragma: no cover
-        """Compute character n-gram Jaccard similarity."""
-        if len(s1) < n or len(s2) < n:
-            return 1.0 if s1 == s2 else 0.0
-        ngrams1 = {s1[i:i+n] for i in range(len(s1) - n + 1)}
-        ngrams2 = {s2[i:i+n] for i in range(len(s2) - n + 1)}
-        if not ngrams1 or not ngrams2:
-            return 0.0
-        intersection = len(ngrams1 & ngrams2)
-        union = len(ngrams1 | ngrams2)
-        return intersection / union if union > 0 else 0.0
-
-    # Filter candidates by n-gram similarity to known config files
-    ngram_threshold = 0.15  # Low threshold - just filter obvious non-matches
-    filtered_candidates = []  # pragma: no cover
-    for name in candidate_names:  # pragma: no cover
-        max_sim = max(ngram_similarity(name.lower(), known.lower())
-                     for known in known_names)
-        if max_sim >= ngram_threshold:
-            filtered_candidates.append(name)
-
-    if not filtered_candidates:  # pragma: no cover
-        return set()
-
-    # Limit remaining candidates for embedding
-    max_candidates = 50  # pragma: no cover
-    if len(filtered_candidates) > max_candidates:  # pragma: no cover
-        # Sort by best n-gram similarity and take top
-        filtered_candidates = sorted(
-            filtered_candidates,
-            key=lambda n: max(ngram_similarity(n.lower(), k.lower()) for k in known_names),
-            reverse=True
-        )[:max_candidates]
-
-    # Load embedding model and compute similarities. INV-rupid: an unavailable
-    # model answers exactly as the ImportError arm at the top of this function
-    # does — no discovery without the enhancement.
-    try:
-        model = _load_embedding_model()
-    except EmbeddingsUnavailable as exc:
-        _warn_embeddings_unavailable(exc)
-        return set()
-
-    # Embed known config file names
-    known_embeddings = model.encode(known_names, convert_to_numpy=True)  # pragma: no cover
-
-    # Embed candidate filenames (pre-filtered by n-grams)
-    candidate_embeddings = model.encode(filtered_candidates, convert_to_numpy=True)  # pragma: no cover
-
-    # Normalize for cosine similarity
-    known_norms = np.linalg.norm(known_embeddings, axis=1, keepdims=True)  # pragma: no cover
-    known_normalized = known_embeddings / (known_norms + 1e-8)  # pragma: no cover
-
-    candidate_norms = np.linalg.norm(candidate_embeddings, axis=1, keepdims=True)  # pragma: no cover
-    candidate_normalized = candidate_embeddings / (candidate_norms + 1e-8)  # pragma: no cover
-
-    # Compute pairwise similarities (candidates x known)
-    similarities = np.dot(candidate_normalized, known_normalized.T)  # pragma: no cover
-
-    # Find candidates that match any known config file pattern
-    discovered: set[Path] = set()  # pragma: no cover
-    max_sims = np.max(similarities, axis=1)  # pragma: no cover
-
-    for name, max_sim in zip(filtered_candidates, max_sims, strict=True):  # pragma: no cover
-        if max_sim >= similarity_threshold:
-            # Add all paths with this filename (could be in multiple subdirs)
-            for path in repo_files[name]:
-                discovered.add(path)
-
-    return discovered  # pragma: no cover
-
-
-def _collect_config_content_with_discovery(
-    repo_root: Path,
-    use_discovery: bool = True,
-    held_back: AbstractSet[str] = frozenset(),
-) -> list[tuple[str, str]]:
-    """Collect config file content, optionally with embedding-based discovery.
-
-    Extends _collect_config_content by also including files discovered through
-    embedding similarity matching.
-
-    Args:
-        repo_root: Path to repository root.
-        use_discovery: If True, use embedding-based discovery for additional files.
-        held_back: Agent instruction files (:func:`_held_back`), not read.
-
-    Returns:
-        List of (prefixed_filename, content) tuples.
-    """
-    # Start with standard config collection (includes monorepo discovery)
-    config_content, seen_paths = _collect_config_content(repo_root, held_back)
-
-    # Also handle glob patterns from CONFIG_FILES
-    for config_name in CONFIG_FILES:
-        if "*" in config_name:  # pragma: no cover - glob patterns rare in tests
-            for subdir in CONFIG_SUBDIRS:
-                search_dir = repo_root / subdir if subdir else repo_root
-                if search_dir.exists():
-                    for match in sorted(search_dir.glob(config_name)):
-                        resolved = match.resolve()
-                        if (match.is_file() and resolved not in seen_paths
-                                and _described(match, repo_root)
-                                and not _held_back(match, repo_root, held_back)):
-                            try:
-                                content = match.read_text(encoding="utf-8", errors="replace")
-                                rel_path = match.relative_to(repo_root)
-                                config_content.append((str(rel_path), content))
-                                seen_paths.add(resolved)
-                            except OSError:
-                                pass
-
-    if not use_discovery:
-        return config_content  # pragma: no cover - discovery disabled
-
-    # Discover additional config files using embeddings. sorted: a set, and
-    # appended order decides which files survive the downstream file cap
-    # (INV-rikor). seen_paths holds RESOLVED paths, so compare resolved — an
-    # unresolved path does not match under a relative or symlinked repo_root,
-    # and a manifest already collected would be appended a second time.
-    discovered = _discover_config_files_embedding(repo_root)
-
-    for path in sorted(discovered):  # pragma: no cover - discovery integration
-        resolved = path.resolve()
-        if resolved in seen_paths:
-            continue
-        try:
-            rel_path = path.relative_to(repo_root)
-            if _is_config_excluded_path(str(rel_path)) or _held_back(path, repo_root, held_back):
-                continue
-            content = path.read_text(encoding="utf-8", errors="replace")
-            config_content.append((str(rel_path), content))
-            seen_paths.add(resolved)
-        except OSError:
-            pass
-
-    return config_content
-
-
-def _compute_log_sample_size(num_lines: int, fleximax: int) -> int:
-    """Compute log-scaled sample size for a file.
-
-    For small files (num_lines <= fleximax), samples all lines.
-    For larger files, uses formula: fleximax + log10(num_lines) * (fleximax/10)
-
-    This ensures large files get more samples but growth is logarithmic.
-    """
-    import math
-    if num_lines <= fleximax:
-        return num_lines
-    # log10(1000) = 3, so a 1000-line file with fleximax=100 gets 100 + 3*10 = 130
-    return int(fleximax + math.log10(num_lines) * (fleximax / 10))
-
-
-def _compute_stride(num_lines: int, sample_size: int) -> int:
-    """Compute stride N for sampling, ensuring N >= 4 for context windows.
-
-    Returns the smallest N >= 4 such that num_lines / N <= sample_size.
-    If num_lines <= sample_size, returns 1 (sample all).
-    """
-    if num_lines <= sample_size:
-        return 1
-    # Find N such that ceil(num_lines / N) <= sample_size
-    # N = ceil(num_lines / sample_size)
-    n = (num_lines + sample_size - 1) // sample_size
-    return max(4, n)
-
-
-def _build_context_chunk(
-    lines: list[str],
-    center_idx: int,
-    max_chunk_chars: int,
-    fleximax_words: int = 50,
-    min_chunk_chars: int = 0,
-) -> str:
-    """Build a 3-line chunk with context, subsampling words if too long.
-
-    Takes lines [center_idx-1, center_idx, center_idx+1] and joins them.
-    If the result exceeds max_chunk_chars, applies word-level subsampling
-    with ellipsis to indicate elision.
-
-    If min_chunk_chars > 0 and the initial chunk is too small, expands
-    forward by including additional lines until the minimum is reached
-    or no more content is available. This prevents undersized chunks
-    (e.g., heading-only fragments) from being indexed.
-
-    Args:
-        lines: All lines in the file.
-        center_idx: Index of the center line to build chunk around.
-        max_chunk_chars: Maximum characters for the chunk.
-        fleximax_words: Base sample size for word-level subsampling.
-        min_chunk_chars: Minimum characters for the chunk (0 = no minimum).
-
-    Returns:
-        Chunk string, possibly with ellipsis if words were subsampled.
-    """
-    import math
-
-    # Get context lines (before, center, after)
-    start_idx = max(0, center_idx - 1)
-    end_idx = min(len(lines), center_idx + 2)
-    context_lines = [lines[i] for i in range(start_idx, end_idx) if lines[i]]
-
-    chunk = " ".join(context_lines)
-
-    # If chunk is undersized and we have a minimum, expand forward
-    if min_chunk_chars > 0 and len(chunk) < min_chunk_chars:
-        current_end = end_idx
-        while len(chunk) < min_chunk_chars and current_end < len(lines):
-            if lines[current_end]:
-                context_lines.append(lines[current_end])
-                chunk = " ".join(context_lines)
-            current_end += 1
-
-    # If within limit, return as-is
-    if len(chunk) <= max_chunk_chars:
-        return chunk
-
-    # Need to subsample at word level
-    words = chunk.split()
-    num_words = len(words)
-
-    if num_words <= fleximax_words:
-        # Just truncate to max_chars
-        return chunk[:max_chunk_chars]
-
-    # Compute log-scaled sample size for words
-    sample_size = int(fleximax_words + math.log10(num_words) * (fleximax_words / 10))
-    stride = max(4, (num_words + sample_size - 1) // sample_size)
-
-    # Sample words with context (before, target, after) and ellipsis
-    result_parts: list[str] = []
-    i = 0
-    while i < num_words:
-        # Get context: before, center, after
-        before_idx = max(0, i - 1)
-        after_idx = min(num_words - 1, i + 1)
-
-        context_words = []
-        if before_idx < i:
-            context_words.append(words[before_idx])
-        context_words.append(words[i])
-        if after_idx > i:
-            context_words.append(words[after_idx])
-
-        result_parts.append(" ".join(context_words))
-        i += stride
-
-    # Join with ellipsis
-    result = " ... ".join(result_parts)
-
-    # Final truncation if still too long
-    if len(result) > max_chunk_chars:
-        result = result[:max_chunk_chars - 3] + "..."
-
-    return result
-
-
-def _is_low_quality_chunk(chunk_text: str) -> bool:
-    """Check if a chunk is low-quality noise that should be filtered out.
-
-    Detects horizontal rules, raw JSON structural fragments, and chunks
-    that are mostly punctuation with little meaningful content.
-
-    Args:
-        chunk_text: The text of a candidate chunk.
-
-    Returns:
-        True if the chunk should be rejected as noise.
-    """
-    stripped = chunk_text.strip()
-    if not stripped:
-        return True
-
-    # Count alphanumeric vs total characters (ignoring whitespace)
-    no_ws = stripped.replace(" ", "").replace("\t", "").replace("\n", "")
-    if not no_ws:  # pragma: no cover - unreachable after strip()
-        return True  # pragma: no cover
-    alnum_count = sum(1 for c in no_ws if c.isalnum())
-
-    # Very short meaningful content (<20 alphanumeric chars)
-    if alnum_count < 20:
-        return True
-
-    # High punctuation ratio: >60% non-alphanumeric
-    if alnum_count / len(no_ws) < 0.4:
-        return True
-
-    # Separator lines: mostly repeated single characters (===, ---, ***)
-    lines = [ln.strip() for ln in stripped.split("\n") if ln.strip()]
-    separator_lines = sum(
-        1 for ln in lines
-        if len(ln) >= 3 and len(set(ln)) <= 2
-    )
-    if lines and separator_lines / len(lines) > 0.5:
-        return True
-
-    return False
-
-
-# Threshold for cross-file deduplication in embedding-based config extraction.
-# Chunks with cosine similarity >= this value to an already-selected chunk from
-# a different file are considered near-duplicates and suppressed.  0.95 is high
-# enough that only near-identical text is affected (e.g. identical build-system
-# stanzas across monorepo packages).
-_CROSS_FILE_SIM_THRESHOLD = 0.95
-
-
-def _extract_config_embedding(
-    repo_root: Path,
-    max_lines: int = 30,
-    similarity_threshold: float = 0.25,
-    max_lines_per_file: int = 8,
-    max_config_files: int = 15,
-    fleximax_lines: int = 100,
-    max_chunk_chars: int = 800,
-    progress_callback: Callable[..., Any] | None = None,
-    held_back: AbstractSet[str] = frozenset(),
-) -> list[str]:
-    """Extract config metadata using dual-probe stratified embedding selection.
-
-    Uses a dual-probe system with sentence-transformers:
-    1. ANSWER_PATTERNS probe: Matches factual metadata lines (version, name, etc.)
-    2. BIG_PICTURE_QUESTIONS probe: Matches architectural/contextual lines
-
-    Each file is searched independently (stratified) to prevent large files
-    from crowding out smaller ones. Uses log-scaled sampling for large files:
-    files with more lines get proportionally more samples (logarithmically).
-
-    Lines are sampled with context (before/after) and combined into chunks
-    for embedding. If chunks exceed max_chunk_chars, word-level subsampling
-    with ellipsis is applied.
-
-    Args:
-        repo_root: Path to repository root.
-        max_lines: Maximum total lines to extract across all files.
-        similarity_threshold: Minimum similarity score to include a line.
-        max_lines_per_file: Maximum lines to extract per config file.
-        max_config_files: Maximum number of config files to process.
-        fleximax_lines: Base sample size for log-scaled line sampling.
-        max_chunk_chars: Maximum characters per chunk for embedding.
-        held_back: Agent instruction files (:func:`_held_back`), not read.
-
-    Returns:
-        List of extracted metadata lines, ordered by file then relevance.
-    """
-    try:
-        from .sketch_embeddings import (
-            EmbeddingsUnavailable,
-            _load_embedding_model,
-            _warn_embeddings_unavailable,
-            probe_embeddings,
-        )
-        import numpy as np
-    except ImportError:  # pragma: no cover
-        # Fall back to heuristic if sentence-transformers not available
-        return _extract_config_heuristic(repo_root, held_back)[:max_lines]
-
-    # Collect all config content (with embedding-based discovery)
-    config_content = _collect_config_content_with_discovery(
-        repo_root, use_discovery=True, held_back=held_back)
-    if not config_content:
-        return []  # pragma: no cover - defensive, caller checks for config files
-
-    # Verbose logging setup
-    import sys as _sys
-    import time as _time
-    _verbose = "HYPERGUMBO_VERBOSE" in os.environ
-
-    def _vlog(msg: str) -> None:
-        if _verbose:  # pragma: no cover
-            print(f"[embed] {msg}", file=_sys.stderr)
-
-    # Load embedding model once. INV-rupid: an unavailable model takes the SAME
-    # branch the ImportError arm above takes — the heuristic extractor, not an
-    # empty list. Degrading to [] here would silently drop config metadata that
-    # pattern matching can still recover without any model at all.
-    _t_load = _time.time()
-    try:
-        model = _load_embedding_model()
-    except EmbeddingsUnavailable as exc:
-        _warn_embeddings_unavailable(exc)
-        return _extract_config_heuristic(repo_root, held_back)[:max_lines]
-    _vlog(f"Model loaded in {_time.time() - _t_load:.1f}s")
-
-    # === PASS 1a: Collect chunks from all files (no embedding yet) ===
-    # Structure: list of (source, center_idx, chunk_text, file_lines)
-    all_chunks: list[tuple[str, int, str, list[str]]] = []
-    file_chunk_ranges: dict[str, tuple[int, int]] = {}  # source -> (start_idx, end_idx)
-    processed_files = 0
-    total_files = min(len(config_content), max_config_files)
-
-    for source, content in config_content:
-        if processed_files >= max_config_files:
-            break
-
-        # Skip files in excluded directories or with excluded filenames
-        if _is_config_excluded_path(source):  # pragma: no cover - defensive, tested via unit test
-            continue  # pragma: no cover
-
-        file_lines = [ln.strip() for ln in content.split("\n")]
-        _vlog(f"Collecting chunks from {source} ({len(file_lines)} lines)...")
-
-        # Get non-empty lines with their indices
-        non_empty = [(idx, line) for idx, line in enumerate(file_lines)
-                     if line and len(line) > 3]
-
-        if not non_empty:  # pragma: no cover
-            continue  # pragma: no cover
-
-        num_lines = len(non_empty)
-
-        # Compute log-scaled sample size and stride
-        sample_size = _compute_log_sample_size(num_lines, fleximax_lines)
-        stride = _compute_stride(num_lines, sample_size)
-        _vlog(f"  Log-scaled: {num_lines} lines -> sample {sample_size}, stride {stride}")
-
-        # Sample line indices at stride intervals
-        sampled_indices: list[int] = []
-        for i in range(0, num_lines, stride):
-            sampled_indices.append(non_empty[i][0])  # Get original line index
-
-        start_idx = len(all_chunks)
-        for center_idx in sampled_indices:
-            chunk = _build_context_chunk(
-                file_lines, center_idx, max_chunk_chars
-            )
-            if chunk:  # Skip empty chunks
-                all_chunks.append((source, center_idx, chunk, file_lines))
-
-        end_idx = len(all_chunks)
-        if end_idx > start_idx:
-            file_chunk_ranges[source] = (start_idx, end_idx)
-            processed_files += 1
-
-    if not all_chunks:
-        return []  # pragma: no cover
-
-    # === PASS 1b: Batch encode ALL chunks at once ===
-    if progress_callback:  # pragma: no cover - progress callback optional
-        progress_callback(0, total_files)  # Signal embedding start
-
-    chunk_texts = [chunk for _, _, chunk, _ in all_chunks]
-    _t0 = _time.time()
-    all_embeddings = model.encode(chunk_texts, convert_to_numpy=True)
-    _vlog(f"Batch encoded {len(chunk_texts)} chunks in {_time.time() - _t0:.1f}s")
-
-    # Normalize all embeddings
-    _t1 = _time.time()
-    all_norms = np.linalg.norm(all_embeddings, axis=1, keepdims=True)
-    all_normalized = all_embeddings / (all_norms + 1e-8)
-
-    # The probes: answer patterns (factual metadata lines), big-picture
-    # questions (architectural context) and, below, negative patterns. Their
-    # texts are fixed, so their embeddings are shipped and not encoded here
-    # (probe_embeddings encodes them only for a model the shipped rows do not
-    # belong to). Max-to-any-pattern, not a centroid, for exact matching.
-    _dim = all_normalized.shape[1]
-    normalized_answer_patterns = probe_embeddings("answer", model, _dim)
-    normalized_question_patterns = probe_embeddings("bigpic", model, _dim)
-
-    # Compute similarity to all probes for all chunks at once
-    # Shape: (num_all_chunks, num_answer_patterns)
-    answer_sim_matrix = np.dot(all_normalized, normalized_answer_patterns.T)
-    # Shape: (num_all_chunks, num_question_patterns)
-    question_sim_matrix = np.dot(all_normalized, normalized_question_patterns.T)
-    # Combine into single matrix: (num_all_chunks, num_all_probes)
-    combined_sim_matrix = np.concatenate(
-        [answer_sim_matrix, question_sim_matrix], axis=1
-    )
-
-    # Top-k mean: require k probes to "agree" rather than one spurious match
-    top_k = 3
-    num_probes = combined_sim_matrix.shape[1]
-    if num_probes >= top_k:
-        top_k_values = np.partition(combined_sim_matrix, -top_k, axis=1)[:, -top_k:]
-        all_similarities = np.mean(top_k_values, axis=1)
-    else:
-        all_similarities = np.mean(combined_sim_matrix, axis=1)  # pragma: no cover
-    # Negative probe scoring: penalize chunks matching non-config content
-    neg_normalized = probe_embeddings("negative", model, _dim)
-    neg_sim_matrix = np.dot(all_normalized, neg_normalized.T)
-    max_neg_sim = np.max(neg_sim_matrix, axis=1)
-    negative_weight = 0.3
-    all_similarities = np.maximum(all_similarities - negative_weight * max_neg_sim, 0.0)
-    _vlog(f"Similarity computation (with negative probes) in {(_time.time() - _t1)*1000:.1f}ms")
-
-    if progress_callback:  # pragma: no cover - progress callback optional
-        progress_callback(total_files, total_files)  # Signal embedding complete
-
-    # === PASS 1c: Build candidates per file ===
-    file_candidates: dict[str, list[tuple[float, int, str, list[str], np.ndarray]]] = {}
-
-    for source, (start_idx, end_idx) in file_chunk_ranges.items():
-        # Get this file's similarities
-        file_similarities = all_similarities[start_idx:end_idx].copy()
-
-        # Collect chunks above threshold
-        above_threshold = []
-        for i, global_idx in enumerate(range(start_idx, end_idx)):
-            sim = float(file_similarities[i])
-            if sim >= similarity_threshold:
-                _, center_idx, chunk_text, file_lines = all_chunks[global_idx]
-                if _is_low_quality_chunk(chunk_text):
-                    continue
-                above_threshold.append(
-                    (sim, center_idx, chunk_text, file_lines, all_normalized[global_idx])
-                )
-
-        above_threshold.sort(reverse=True, key=lambda x: x[0])
-
-        if above_threshold:
-            file_candidates[source] = above_threshold
-
-    if not file_candidates:
-        return []  # pragma: no cover
-
-    # === PASS 2: Fair allocation across files ===
-    # Each file gets equal base allocation, then remainder distributed by quality
-    base_per_file = max(5, max_lines_per_file // 2)  # Minimum 5 lines per file
-
-    # Collect selected chunks with fair allocation
-    # Structure: [(sim, source, center_idx, chunk_text), ...]
-    selected_chunks: list[tuple[float, str, int, str]] = []
-
-    # Track picks per file for diminishing returns AND selected embeddings for diversity
-    picks_per_file: dict[str, int] = dict.fromkeys(file_candidates, 0)
-    # selected_embeddings_per_file: {source: [embedding1, embedding2, ...]}
-    selected_embeddings_per_file: dict[str, list[np.ndarray]] = {
-        source: [] for source in file_candidates
-    }
-    # Global embedding list for cross-file deduplication
-    selected_embeddings_global: list[np.ndarray] = []
-
-    # First: give each file its base allocation, skipping cross-file near-duplicates
-    for source, candidates in file_candidates.items():
-        for sim, center_idx, chunk_text, _file_lines, embedding in candidates[
-            :base_per_file
-        ]:
-            # Skip if near-duplicate of already-selected chunk from another file
-            if selected_embeddings_global:
-                global_embs = np.array(selected_embeddings_global)
-                max_cross_sim = float(np.max(np.dot(global_embs, embedding)))
-                if max_cross_sim >= _CROSS_FILE_SIM_THRESHOLD:
-                    continue
-            selected_chunks.append((sim, source, center_idx, chunk_text))
-            picks_per_file[source] += 1
-            selected_embeddings_per_file[source].append(embedding)
-            selected_embeddings_global.append(embedding)
-
-    # Second: if budget remains, fill with diminishing returns + diversity selection
-    remaining_budget = max_lines - len(selected_chunks)
-    if remaining_budget > 0:
-        # Parameters for diminishing returns and diversity
-        diminishing_alpha = 0.5  # Same as symbol selection
-        diversity_weight = 0.3  # How much to penalize similar chunks
-
-        # Build priority queue with adjusted scores
-        # Structure: [(-adjusted_score, sim, source, center_idx, chunk_text, embedding)]
-        import heapq
-
-        pq: list[tuple[float, float, str, int, str, np.ndarray]] = []
-
-        for source, candidates in file_candidates.items():
-            for sim, center_idx, chunk_text, _file_lines, embedding in candidates[
-                base_per_file:
-            ]:
-                # Compute initial adjusted score
-                picks = picks_per_file[source]
-                marginal = sim / (1 + diminishing_alpha * picks)
-
-                # Intra-file diversity penalty
-                intra_penalty = 0.0
-                if selected_embeddings_per_file[source]:
-                    selected_embs = np.array(selected_embeddings_per_file[source])
-                    chunk_sims = np.dot(selected_embs, embedding)
-                    intra_penalty = float(np.max(chunk_sims))
-
-                # Cross-file diversity penalty
-                cross_penalty = 0.0
-                if selected_embeddings_global:
-                    global_embs = np.array(selected_embeddings_global)
-                    cross_sims = np.dot(global_embs, embedding)
-                    cross_penalty = float(np.max(cross_sims))
-
-                # Strongest penalty wins: intra-file or cross-file
-                diversity_penalty = max(intra_penalty, cross_penalty)
-                adjusted = marginal * (1 - diversity_weight * diversity_penalty)
-                heapq.heappush(
-                    pq, (-adjusted, sim, source, center_idx, chunk_text, embedding)
-                )
-
-        # Greedy selection with recomputation after each pick
-        while len(selected_chunks) < max_lines and pq:
-            neg_adj, sim, source, center_idx, chunk_text, embedding = heapq.heappop(pq)
-
-            # Add to selected
-            selected_chunks.append((sim, source, center_idx, chunk_text))
-            picks_per_file[source] += 1
-            selected_embeddings_per_file[source].append(embedding)
-            selected_embeddings_global.append(embedding)
-
-            # Recompute scores for ALL remaining candidates (cross-file penalty
-            # changed for everyone, not just same-file candidates)
-            new_pq: list[tuple[float, float, str, int, str, np.ndarray]] = []
-            while pq:
-                neg_adj2, sim2, source2, center_idx2, chunk_text2, emb2 = heapq.heappop(
-                    pq
-                )
-                picks = picks_per_file[source2]
-                marginal = sim2 / (1 + diminishing_alpha * picks)
-
-                # Intra-file penalty
-                intra_penalty = 0.0
-                if selected_embeddings_per_file[source2]:
-                    sel_embs = np.array(selected_embeddings_per_file[source2])
-                    intra_penalty = float(np.max(np.dot(sel_embs, emb2)))
-
-                # Cross-file penalty (global includes the just-picked embedding)
-                global_embs = np.array(selected_embeddings_global)
-                cross_penalty = float(np.max(np.dot(global_embs, emb2)))
-
-                diversity_penalty = max(intra_penalty, cross_penalty)
-                adjusted = marginal * (1 - diversity_weight * diversity_penalty)
-                new_pq.append(
-                    (-adjusted, sim2, source2, center_idx2, chunk_text2, emb2)
-                )
-            # Rebuild heap
-            heapq.heapify(new_pq)
-            pq = new_pq
-
-    # === PASS 3: Format output, grouping by file ===
-    from collections import defaultdict
-    by_source: dict[str, list[tuple[float, int, str]]] = defaultdict(list)
-    for sim, source, center_idx, chunk_text in selected_chunks:
-        by_source[source].append((sim, center_idx, chunk_text))
-
-    # Sort each file's chunks by center line index for coherent output
-    for source in by_source:
-        by_source[source].sort(key=lambda x: x[1])
-
-    # Build output - all files get representation
-    result_lines: list[str] = []
-
-    for source in sorted(by_source.keys()):
-        file_selected = by_source[source]
-        if not file_selected:  # pragma: no cover
-            continue  # pragma: no cover
-
-        # Add file header
-        if result_lines:
-            result_lines.append("")
-        result_lines.append(f"[{source}]")
-
-        # Output chunks (context already included, may have ellipsis for subsampled)
-        covered_lines: set[int] = set()
-        for _sim, center_idx, chunk_text in file_selected:
-            # Deduplicate overlapping 3-line context windows
-            chunk_range = set(range(max(0, center_idx - 1), center_idx + 2))
-            if chunk_range & covered_lines:
-                continue
-            covered_lines.update(chunk_range)
-
-            # Format chunk - indent and mark with ~ if it contains ellipsis (was subsampled)
-            if " ... " in chunk_text:  # pragma: no cover - tested in unit test
-                result_lines.append(f"  ~ {chunk_text}")
-            else:
-                result_lines.append(f"  > {chunk_text}")
-
-    return result_lines
-
-
-def _extract_config_hybrid(
-    repo_root: Path,
-    max_chars: int = 1500,
-    max_config_files: int = 15,
-    fleximax_lines: int = 100,
-    max_chunk_chars: int = 800,
-    progress_callback: Callable[..., Any] | None = None,
-    held_back: AbstractSet[str] = frozenset(),
-) -> list[str]:
-    """Extract config using hybrid approach: heuristics first, then embeddings.
-
-    This combines the best of both approaches:
-    1. First, extract known fields using fast heuristic patterns
-    2. Then, use embedding-based selection to fill remaining budget
-       with semantically relevant content not captured by heuristics
-
-    Args:
-        repo_root: Path to repository root.
-        max_chars: Maximum characters for output.
-        max_config_files: Maximum config files to process (embedding mode).
-        fleximax_lines: Base sample size for log-scaled line sampling.
-        max_chunk_chars: Maximum characters per chunk for embedding.
-        progress_callback: Optional callback for progress updates (current, total).
-        held_back: Agent instruction files (:func:`_held_back`), not read.
-
-    Returns:
-        List of extracted metadata lines.
-    """
-    # Step 1: Get heuristic extraction (fast, reliable for known fields)
-    heuristic_lines = _extract_config_heuristic(repo_root, held_back)
-    heuristic_text = "\n".join(heuristic_lines)
-
-    # If heuristics already fill the budget, we're done
-    if len(heuristic_text) >= max_chars * 0.8:
-        return heuristic_lines  # pragma: no cover - edge case, very large configs
-
-    # Step 2: Compute remaining budget for embedding-based extraction
-    remaining_chars = max_chars - len(heuristic_text) - 50  # Buffer
-    if remaining_chars < 100:
-        return heuristic_lines  # pragma: no cover - edge case, budget nearly filled
-
-    # Estimate lines we can add
-    remaining_lines = max(5, remaining_chars // 50)
-
-    # Step 3: Get embedding-based extraction
-    try:
-        embedding_lines = _extract_config_embedding(
-            repo_root,
-            max_lines=remaining_lines,
-            max_config_files=max_config_files,
-            fleximax_lines=fleximax_lines,
-            max_chunk_chars=max_chunk_chars,
-            progress_callback=progress_callback,
-            held_back=held_back,
-        )
-    except Exception:  # pragma: no cover
-        # If embedding fails, just return heuristic results
-        return heuristic_lines
-
-    # Step 4: Merge, avoiding duplicates
-    # Extract key terms from heuristic lines to avoid redundancy
-    heuristic_terms = set()
-    for line in heuristic_lines:
-        # Extract significant words
-        for word in line.lower().split():
-            if len(word) > 3:
-                heuristic_terms.add(word.strip(":;,"))
-
-    # Add embedding lines that provide new information
-    combined = heuristic_lines.copy()
-    semantic = _new_semantic_blocks(embedding_lines, heuristic_terms)
-    if semantic:
-        combined.append("")  # Separator
-        combined.append("--- Additional context (semantic) ---")
-        combined.extend(semantic)
-
-    return combined
-
-
-def _is_config_heading(line: str) -> bool:
-    """Whether ``line`` is a semantic block's ``[path]`` heading. A quoted
-    line is prefixed ``  > `` and a heuristic line starts with a file name,
-    so a line that is nothing but a bracketed text is a heading, whether or
-    not the file name has a dot (``[Dockerfile]``, ``[Makefile]``)."""
-    text = line.strip()
-    return len(text) > 2 and text.startswith("[") and text.endswith("]")
-
-
-def _new_semantic_blocks(embedding_lines: list[str], known_terms: set[str]) -> list[str]:
-    """The semantic lines that add something, a file's block at a time.
-
-    ``embedding_lines`` is a sequence of blocks separated by blank lines: a
-    ``[path]`` heading and the lines quoted from that file. A quoted line is
-    dropped when more than two of ``known_terms`` (the words the heuristic
-    lines already hold) occur in it. The test is on quoted lines only, and a
-    block is kept or dropped as a unit: a heading stays exactly when one of
-    its quotes does, and one blank line stands between two kept blocks.
-
-    Testing every line on its own is wrong: it drops the headings, which
-    repeat the package name and ``pyproject.toml`` and so always look
-    redundant, and keeps their quotes and separators, leaving quotes that
-    name no file and blank lines piling up where whole blocks have gone.
-    """
-    kept: list[str] = []
-    block: list[str] = []
-    for line in [*embedding_lines, ""]:
-        if line.strip():
-            block.append(line)
-            continue
-        heading = block[:1] if block and _is_config_heading(block[0]) else []
-        quotes = [
-            quote for quote in block[len(heading):]
-            if sum(1 for term in known_terms if term in quote.lower()) <= 2
-        ]
-        if quotes:
-            if kept:
-                kept.append("")
-            kept.extend(heading + quotes)
-        block = []
-    return kept
-
-
-# WI-fumap: track whether we've already warned about an embedding-mode
-# fallback within the current Python process. Without this, a single
-# command run would emit the warning twice (once for the dispatcher's
-# pre-check, once if `_extract_config_embedding` itself falls back).
-# The whole module is process-scoped, so a module-level flag is
-# sufficient — no thread-safety needed for our serial CLI usage.
-_embedding_fallback_warned: bool = False
-
-
-def _try_import_embedding_stack() -> bool:
-    """Attempt the sentence-transformers + numpy imports.
-
-    Factored out from `_embedding_extraction_available` so coverage
-    tests can monkeypatch this single helper to flip the answer
-    deterministically without depending on whether the embedding
-    stack is installed in the current environment.
-
-    Returns True if both imports succeed, False on ImportError.
-    """
-    try:
-        from .sketch_embeddings import _load_embedding_model  # noqa: F401
-        import numpy  # noqa: F401
-    except ImportError:  # pragma: no cover - exercised only when embedding stack absent
-        return False
-    return True
-
-
-def _embedding_extraction_available() -> bool:
-    """Return whether sentence-transformers can be imported.
-
-    Used by the config-extraction dispatcher to decide whether
-    EMBEDDING / HYBRID modes can actually run, or whether they would
-    silently fall back to HEURISTIC.
-    """
-    return _try_import_embedding_stack()
-
-
-def _warn_embedding_fallback_once(requested_mode: "ConfigExtractionMode") -> None:
-    """Emit a one-shot stderr notice when the requested config-extraction
-    mode requires sentence-transformers but the package is unavailable.
-
-    Without sentence-transformers, ``--config-extraction embedding`` and
-    ``--config-extraction hybrid`` degrade to heuristic and produce output
-    identical to ``--config-extraction heuristic``; this warning tells the
-    user the requested mode never ran (WI-fumap).
-    """
-    global _embedding_fallback_warned
-    kept_work.used(_warn_embedding_fallback_once)
-    if _embedding_fallback_warned:
-        return
-    import sys as _sys
-    with kept_work.filling(_warn_embedding_fallback_once):
-        print(
-            f"hypergumbo: --config-extraction={requested_mode.value} requested but "
-            "sentence-transformers is not installed; falling back to heuristic mode. "
-            "Output will be identical to --config-extraction=heuristic. "
-            "Install with: pip install hypergumbo-core[embeddings] (WI-fumap)",
-            file=_sys.stderr,
-        )
-        _embedding_fallback_warned = True
-
-
 def _extract_config_info(
     repo_root: Path,
     max_chars: int = 1500,
-    mode: ConfigExtractionMode = ConfigExtractionMode.HEURISTIC,
-    max_config_files: int = 15,
-    fleximax_lines: int = 100,
-    max_chunk_chars: int = 800,
-    progress_callback: Callable[..., Any] | None = None,
     held_back: Optional[AbstractSet[str]] = None,
 ) -> str:
-    """Extract key metadata from config files via extractive summarization.
+    """The key facts the repository's configuration files state, as lines.
 
-    Supports three extraction modes:
-    - HEURISTIC: Fast pattern-based extraction of known fields (default)
-    - EMBEDDING: Semantic selection using UnixCoder + top-k mean probe similarity
-    - HYBRID: Heuristics first, then embeddings for remaining budget
-
-    For long config files (e.g., package.json with hundreds of deps), only
-    the relevant fields/lines are extracted, keeping output bounded.
+    Only known fields are taken, by fixed rules, so a long file (a
+    ``package.json`` with hundreds of dependencies) keeps the output bounded.
 
     Args:
         repo_root: Path to repository root.
         max_chars: Maximum characters for config section output.
-        mode: Extraction mode (heuristic, embedding, or hybrid).
-        max_config_files: Maximum config files to process (embedding mode).
-        fleximax_lines: Base sample size for log-scaled line sampling.
-        max_chunk_chars: Maximum characters per chunk for embedding.
-        progress_callback: Optional callback for progress updates (current, total).
         held_back: Agent instruction files (:func:`_held_back`), whose text
             is not quoted; found here (one walk) when not given.
 
     Returns:
-        Extracted config metadata as a formatted string, or empty string
-        if no config files found.
+        The lines, or an empty string if no config files are found.
     """
     if held_back is None:
         held_back = frozenset(_instruction_files(repo_root))
-    # Select extraction strategy based on mode.  WI-fumap: when the
-    # requested mode requires sentence-transformers but the package
-    # isn't available, warn (once) and degrade to heuristic explicitly
-    # rather than silently producing identical output.
-    if mode in (ConfigExtractionMode.EMBEDDING, ConfigExtractionMode.HYBRID):
-        if not _embedding_extraction_available():
-            _warn_embedding_fallback_once(mode)
-            mode = ConfigExtractionMode.HEURISTIC
+    result = "\n".join(_extract_config_heuristic(repo_root, held_back))
+    if len(result) > max_chars:  # pragma: no cover - defensive truncation
+        result = result[:max_chars]
+        last_newline = result.rfind("\n")
+        if last_newline > max_chars // 2:
+            result = result[:last_newline]
+    return result
 
-    if mode == ConfigExtractionMode.EMBEDDING:
-        max_lines = max(10, max_chars // 50)
-        lines = _extract_config_embedding(
-            repo_root,
-            max_lines=max_lines,
-            max_config_files=max_config_files,
-            fleximax_lines=fleximax_lines,
-            max_chunk_chars=max_chunk_chars,
-            progress_callback=progress_callback,
-            held_back=held_back,
-        )
-    elif mode == ConfigExtractionMode.HYBRID:
-        lines = _extract_config_hybrid(
-            repo_root,
-            max_chars=max_chars,
-            max_config_files=max_config_files,
-            fleximax_lines=fleximax_lines,
-            max_chunk_chars=max_chunk_chars,
-            progress_callback=progress_callback,
-            held_back=held_back,
-        )
-    else:  # HEURISTIC (default)
-        lines = _extract_config_heuristic(repo_root, held_back)
-
-    # Check if output uses [filename] headers (embedding/hybrid modes)
-    # If not, just join and truncate (heuristic mode)
-    has_file_headers = any(_is_config_heading(line) for line in lines)
-
-    if not has_file_headers:
-        result = "\n".join(lines)
-        if len(result) > max_chars:  # pragma: no cover - defensive truncation
-            result = result[:max_chars]
-            last_newline = result.rfind("\n")
-            if last_newline > max_chars // 2:
-                result = result[:last_newline]
-        return result
-
-    # Fair character allocation: each file gets equal share
-    # First pass: group lines by file (a line that is nothing but a bracketed
-    # path is a file header, :func:`_is_config_heading`)
-    # Also preserve any "preamble" lines that come before the first header (hybrid mode)
-    # NOTE: This block only executes when embedding mode produces [filename] headers.
-    # When sentence-transformers is unavailable, this code path is never reached.
-    preamble_lines: list[str] = []  # pragma: no cover - embedding output only
-    file_sections: list[tuple[str, list[str]]] = []  # pragma: no cover - embedding output only
-    current_file = ""  # pragma: no cover - embedding output only
-    current_lines: list[str] = []  # pragma: no cover - embedding output only
-
-    for line in lines:  # pragma: no cover - embedding output only
-        if _is_config_heading(line):
-            if current_file and current_lines:
-                file_sections.append((current_file, current_lines))
-            elif current_lines:
-                # Lines before first header are preamble (e.g., heuristic in hybrid)
-                preamble_lines = current_lines
-            current_file = line
-            current_lines = []
-        else:
-            current_lines.append(line)
-
-    if current_file and current_lines:  # pragma: no cover - embedding output only
-        file_sections.append((current_file, current_lines))
-
-    if not file_sections and not preamble_lines:  # pragma: no cover
-        return "\n".join(lines)[:max_chars]  # pragma: no cover
-
-    # Second pass: allocate chars - preamble gets priority, rest shared among files
-    preamble_text = "\n".join(preamble_lines).rstrip("\n")  # pragma: no cover - embedding output only
-    remaining_chars = max_chars - len(preamble_text)  # pragma: no cover - embedding output only
-    if preamble_text:  # pragma: no cover - embedding output only
-        remaining_chars -= 2  # Account for separator newlines
-
-    if not file_sections:  # pragma: no cover - defensive, no file headers
-        # Only preamble, no file sections
-        if len(preamble_text) > max_chars:
-            preamble_text = preamble_text[:max_chars]
-            last_newline = preamble_text.rfind("\n")
-            if last_newline > max_chars // 2:
-                preamble_text = preamble_text[:last_newline]
-        return preamble_text
-
-    num_files = len(file_sections)  # pragma: no cover - embedding output only
-    chars_per_file = remaining_chars // num_files if num_files > 0 else remaining_chars  # pragma: no cover - embedding output only
-
-    result_parts: list[str] = []  # pragma: no cover - embedding output only
-    if preamble_text:  # pragma: no cover - embedding output only
-        result_parts.append(preamble_text)
-
-    for file_header, file_lines in file_sections:  # pragma: no cover - embedding output only
-        # Build this file's content. The lines arrive with the blank line
-        # that separated this block from the next; strip it, because this
-        # pass writes its own separator and keeping both doubles the blank
-        # line.
-        file_content = (file_header + "\n" + "\n".join(file_lines)).rstrip("\n")
-
-        # Truncate to per-file budget
-        if len(file_content) > chars_per_file:  # pragma: no cover - large file edge case
-            file_content = file_content[:chars_per_file]
-            # Try to cut at line boundary
-            last_newline = file_content.rfind("\n")
-            if last_newline > chars_per_file // 2:
-                file_content = file_content[:last_newline]
-
-        if result_parts:
-            result_parts.append("")  # Separator
-        result_parts.append(file_content)
-
-    return "\n".join(result_parts)  # pragma: no cover - embedding output only
 
 
 def _format_config_section(config_info: str, exclude_tests: bool = False) -> str:
@@ -3938,11 +2639,6 @@ def _extract_readme_description(
 ) -> Optional[str]:
     """Extract a description from the project README file.
 
-    Uses embedding-based extraction when sentence-transformers is available,
-    falling back to heuristic parsing otherwise. The embedding approach uses
-    probe patterns from well-known project mission statements to semantically
-    identify descriptive content.
-
     Args:
         repo_root: Path to the repository root.
         max_chars: Maximum characters to extract (default 300).
@@ -3959,16 +2655,6 @@ def _extract_readme_description(
     if readme_path is None:
         return None
 
-    # Try embedding-based extraction first (more accurate)
-    try:
-        from .sketch_embeddings import extract_readme_description_embedding  # pragma: no cover
-        description = extract_readme_description_embedding(readme_path)  # pragma: no cover
-        if description:  # pragma: no cover
-            return _truncate_description(plain_inline(description), max_chars)  # pragma: no cover
-    except Exception:
-        pass  # Fall back to heuristic - embeddings unavailable
-
-    # Fall back to heuristic extraction
     description = _extract_readme_description_heuristic(readme_path, max_chars)
     if description:
         return _truncate_description(plain_inline(description), max_chars)
@@ -4680,7 +3366,7 @@ def _select_additional_files_preselected(
     """Fast path for additional file selection when files are already chosen.
 
     Computes centrality stats on the pre-selected files but skips all file
-    discovery, embedding, and ranking work.
+    discovery and ranking work.
 
     Returns:
         (selected_files, candidate_files, symbols_per_file, name_to_in_degree)
@@ -4826,10 +3512,7 @@ def _select_additional_files(
         ]
 
     # The files most likely to explain the project, by role and depth
-    # (overview_rank). No model: an embedding ranking costs a fraction of a
-    # second per candidate, does not reproduce itself from run to run, and
-    # finds fewer of the files READMEs link to than role and depth do
-    # (history: WI-patof).
+    # (overview_rank).
     overview_ranked: list[Path] = (
         rank_overview_files(candidate_files, repo_root) if rank_overviews else []
     )
@@ -7020,7 +5703,7 @@ def _peek_cached_results(
     survey on a cold cache). Returns ``None`` on any miss/error.
     """
     from .survey_io import find_survey_in_dir, load_behavior_map
-    from .sketch_embeddings import _get_results_cache_dir
+    from .repo_cache import _get_results_cache_dir
 
     try:
         cache_dir = _get_results_cache_dir(repo_root, extra_excludes=extra_excludes)
@@ -7085,11 +5768,7 @@ def generate_sketch(
     exclude_tests: bool = False,
     first_party_priority: bool = True,
     extra_excludes: Optional[List[str]] = None,
-    config_extraction_mode: ConfigExtractionMode = ConfigExtractionMode.HEURISTIC,
     verbose: bool = False,
-    max_config_files: int = 15,
-    fleximax_lines: int = 100,
-    max_chunk_chars: int = 800,
     language_proportional: bool = True,
     progress: bool = False,
     cached_results: Optional[dict[str, Any]] = None,
@@ -7132,9 +5811,7 @@ def generate_sketch(
         return _generate_sketch_scoped(repo_root, cached_results, {
             "max_tokens": max_tokens, "exclude_tests": exclude_tests,
             "first_party_priority": first_party_priority, "extra_excludes": extra_excludes,
-            "config_extraction_mode": config_extraction_mode, "verbose": verbose,
-            "max_config_files": max_config_files, "fleximax_lines": fleximax_lines,
-            "max_chunk_chars": max_chunk_chars,
+            "verbose": verbose,
             "language_proportional": language_proportional, "progress": progress,
             "cached_results": cached_results, "with_source": with_source,
             "stats_out": stats_out, "require_sections": require_sections,
@@ -7188,11 +5865,7 @@ def _generate_sketch_impl(
     exclude_tests: bool = False,
     first_party_priority: bool = True,
     extra_excludes: Optional[List[str]] = None,
-    config_extraction_mode: ConfigExtractionMode = ConfigExtractionMode.HEURISTIC,
     verbose: bool = False,
-    max_config_files: int = 15,
-    fleximax_lines: int = 100,
-    max_chunk_chars: int = 800,
     language_proportional: bool = True,
     progress: bool = False,
     cached_results: Optional[dict[str, Any]] = None,
@@ -7229,14 +5902,7 @@ def _generate_sketch_impl(
             ranking. Set False to use raw centrality scores.
         extra_excludes: Additional exclude patterns beyond DEFAULT_EXCLUDES.
             Useful for excluding project-specific files (e.g., "*.json", "vendor").
-        config_extraction_mode: Mode for extracting config file metadata.
-            - HEURISTIC (default): Fast pattern-based extraction
-            - EMBEDDING: Semantic selection using UnixCoder + top-k mean probe similarity
-            - HYBRID: Heuristics first, then embeddings for remaining budget
         verbose: If True, print progress messages to stderr.
-        max_config_files: Maximum config files to process (embedding mode).
-        fleximax_lines: Base sample size for log-scaled line sampling.
-        max_chunk_chars: Maximum characters per chunk for embedding.
         language_proportional: If True, use language-stratified symbol selection
             to ensure multi-language projects have proportional representation.
         progress: If True, show progress indicator with ETA to stderr.
@@ -7329,7 +5995,7 @@ def _generate_sketch_impl(
 
     # Section 1: Header (always included, highest priority)
     # Include project description from README if available
-    # Use cached README description if available (avoids loading embedding model)
+    # Use cached README description if available
     using_cached_readme = (
         cached_results is not None
         and "sketch_precomputed" in cached_results
@@ -7426,7 +6092,7 @@ def _generate_sketch_impl(
     # (e.g., "what version of TypeScript?", "what license?", "what database?")
     t_config = time.time()
 
-    # Use cached config info if available (avoids loading embedding model)
+    # Use cached config info if available
     using_cached_config = (
         cached_results is not None
         and "sketch_precomputed" in cached_results
@@ -7438,21 +6104,8 @@ def _generate_sketch_impl(
         config_info = cached_results["sketch_precomputed"].get("config_info", "")
         _log("Using cached config info...")
     else:
-        _log(f"Extracting config ({config_extraction_mode.value})...")
-
-        # Create progress callback for config extraction telemetry
-        def config_progress(current: int, total: int) -> None:  # pragma: no cover
-            prog.update_item_progress("Embedding config files", current, total)
-
-        config_info = _extract_config_info(
-            repo_root,
-            mode=config_extraction_mode,
-            max_config_files=max_config_files,
-            fleximax_lines=fleximax_lines,
-            max_chunk_chars=max_chunk_chars,
-            progress_callback=config_progress,
-            held_back=held_back,
-        )
+        _log("Extracting config...")
+        config_info = _extract_config_info(repo_root, held_back=held_back)
     _log(f"Config extracted in {time.time() - t_config:.1f}s")
     prog.complete_phase("config")
     config_section = _format_config_section(config_info, exclude_tests=exclude_tests)

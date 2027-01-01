@@ -19,7 +19,7 @@ Hypergumbo currently classifies files using several overlapping, independently-m
 | `LANGUAGE_EXTENSIONS` | profile.py | LOC counting (67+ languages) |
 | `SOURCE_EXTENSIONS` | sketch.py | Exclude from Additional Files (10 languages) |
 | `CONFIG_FILES_BY_LANG` | sketch.py | Config extraction targets |
-| `ADDITIONAL_FILES_EXCLUDES` | sketch.py | Patterns to skip for embedding |
+| `ADDITIONAL_FILES_EXCLUDES` | sketch.py | Patterns Additional Files skips |
 | `DEFAULT_EXCLUDES` | discovery.py | Patterns to skip everywhere |
 | `Tier` enum | supply_chain.py | Provenance classification (4 tiers) |
 

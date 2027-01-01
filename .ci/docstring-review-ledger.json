@@ -4,14 +4,6 @@
    "reviewed": "2026-10-17",
    "run": "2026-10-17"
   },
-  "packages/hypergumbo-core/src/hypergumbo_core/_embedding_data.py": {
-   "reviewed": "2026-12-17",
-   "run": "2026-12-17"
-  },
-  "packages/hypergumbo-core/src/hypergumbo_core/_hf_noise.py": {
-   "reviewed": "2026-12-15",
-   "run": "2026-12-15"
-  },
   "packages/hypergumbo-core/src/hypergumbo_core/_literal_scan.py": {
    "reviewed": "2026-10-16",
    "run": "2026-10-16"
@@ -1163,10 +1155,6 @@
   "packages/hypergumbo-core/src/hypergumbo_core/sketch.py": {
    "reviewed": "2026-12-08",
    "run": "2026-12-08"
-  },
-  "packages/hypergumbo-core/src/hypergumbo_core/sketch_embeddings.py": {
-   "reviewed": "2026-12-17",
-   "run": "2026-12-17"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/slice.py": {
    "reviewed": "2026-11-07",

@@ -18,7 +18,7 @@ python -m pip install -U pip -c .ci/constraints.txt
 
 # Step 1: everything, with the dev extras.
 python -m pip install \
-  -e "packages/hypergumbo-core[dev,embeddings]" \
+  -e "packages/hypergumbo-core[dev]" \
   -e packages/hypergumbo-lang-mainstream \
   -e packages/hypergumbo-lang-common \
   -e packages/hypergumbo-lang-extended1 \

@@ -37,8 +37,7 @@ their commits by cherry-pick in a separate place.
   needs `PYTHONPATH` set to the worktree's `packages/*/src`, or its tests run the main checkout's code and every
   result is wrong while looking fine. Check once: `python -c "import hypergumbo_core; print(hypergumbo_core.__file__)"`
   must print a path inside the worktree.
-- Its own `XDG_CACHE_HOME` per package and per arm (results caches otherwise mix). Overriding `XDG_CACHE_HOME`
-  hides the embedding model's cache: set `HF_HOME` to the real one.
+- Its own `XDG_CACHE_HOME` per package and per arm (results caches otherwise mix).
 - A fixture analysed as a tree must not sit under a directory named `test(s)`, `fixtures`, `spec` or `examples`
   (those are excluded): copy it to a scratch directory first, the same path for both arms.
 

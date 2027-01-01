@@ -351,24 +351,14 @@ def test_trace_comparison_flags_an_observed_unlisted_command():
 
 
 def test_stand_ins_reach_the_same_lines_the_real_tools_do(tmp_path):
-    """The cron has no rust-analyzer, gitleaks or sentence-transformers; the
-    stand-ins exist so those variants still RUN. Their own contract: each is
-    on PATH / importable, answers, and loads nothing."""
-    stand = gate.make_stand_ins(tmp_path, missing={"rust-analyzer", "gitleaks", "sentence_transformers"})
-    env = {"PATH": f"{stand['bin']}", "PYTHONPATH": str(stand["py"])}
+    """The cron has no rust-analyzer and no gitleaks; the stand-ins exist so
+    those variants still RUN. Their own contract: each is on PATH and answers."""
+    stand = gate.make_stand_ins(tmp_path, missing={"rust-analyzer", "gitleaks"})
+    env = {"PATH": str(stand)}
     out = subprocess.run(["rust-analyzer", "--version"], env=env, capture_output=True, text=True)
     assert out.returncode == 0 and "stand-in" in out.stdout
     out = subprocess.run(["gitleaks", "stdin"], env=env, capture_output=True, text=True, input="x")
     assert out.returncode == 0 and json.loads(out.stdout) == []
-    code = "import sentence_transformers as s; m = s.SentenceTransformer('x', local_files_only=True); print(len(m.encode(['a','b'])))"
-    out = subprocess.run([sys.executable, "-c", code], env={**env, "PATH": "/usr/bin:/bin"},
-                         capture_output=True, text=True)
-    assert out.returncode == 0 and out.stdout.strip() == "2"
-    # The model-missing mode: a cache-only load raises, as the real library does.
-    missing = "import sentence_transformers as s\ntry:\n    s.SentenceTransformer('x', local_files_only=True)\nexcept OSError:\n    print('missing')"
-    out = subprocess.run([sys.executable, "-c", missing], capture_output=True, text=True,
-                         env={**env, "PATH": "/usr/bin:/bin", "HG_STAND_IN_MODEL_MISSING": "1"})
-    assert out.stdout.strip() == "missing"
 
 
 # --- CI wiring ----------------------------------------------------------------

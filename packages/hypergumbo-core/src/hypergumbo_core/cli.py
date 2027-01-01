@@ -23,8 +23,8 @@ The CLI uses argparse with subcommands for different operations:
 - **Setup**: ``build-grammars`` (Lean/Wolfram/Circom), ``install-gitleaks`` /
   ``uninstall-gitleaks``, ``install-backend`` (a type-checker backend and what
   it needs, pinned, in hypergumbo's own folder), ``install-rust-analyzer`` /
-  ``uninstall-rust-analyzer`` (SCIP-backed Rust backend, WI-dotud), ``install-embeddings`` /
-  ``uninstall-embeddings``, ``add-extras`` / ``remove-extras``,
+  ``uninstall-rust-analyzer`` (SCIP-backed Rust backend, WI-dotud),
+  ``add-extras`` / ``remove-extras``,
   ``init-catalogs`` (scaffold the user catalogue channels, ADR-0047),
   ``trust-backend`` (record a per-repo backend opt-in, ADR-0045),
   ``trust-catalogues`` (record a per-repo opt-in to the repository's own
@@ -300,28 +300,17 @@ from .commands.explain import (
     _render_explain_edge_sections,
 )
 from .commands.extras import (
-    EMBEDDINGS_REQUIREMENT,
     _backend_row,
-    _embedding_models_cached,
-    _embeddings_ready,
-    _embeddings_version_ok,
     _extras_components,
-    _fetch_embedding_models,
-    _get_embeddings_version,
-    _install_embeddings_impl,
     _install_grammars,
-    _is_embeddings_available,
     _is_grammars_available,
     _pretty_extras_name,
     _skipped_extras,
-    _uninstall_embeddings_impl,
     _uninstall_grammars,
     cmd_add_extras,
     cmd_build_grammars,
-    cmd_install_embeddings,
     cmd_install_gitleaks,
     cmd_remove_extras,
-    cmd_uninstall_embeddings,
     cmd_uninstall_gitleaks,
 )
 from .commands.handler_slices import (
@@ -567,7 +556,6 @@ from .schema import (
 )
 from .selection.filters import is_excluded_kind
 from .sketch import (
-    ConfigExtractionMode,
     SketchStats,
     display_representativeness_table,
     generate_sketch,
@@ -1075,10 +1063,8 @@ def _main(argv: Optional[List[str]]) -> int:
     # Do NOT reset SIGPIPE to SIG_DFL (INV-vopuh). Python's default
     # disposition (SIG_IGN) turns a write to a closed pipe into a *catchable*
     # ``BrokenPipeError``. SIG_DFL would make an EPIPE on ANY pipe in the
-    # process fatal with signal 13 (exit 141, zero output) — including the
-    # ``transformers`` safetensors-conversion *background thread* that fires
-    # during ``model.encode()`` (sketch_embeddings.py), silently killing
-    # ``sketch`` regardless of where the main thread was. Exiting quietly
+    # process fatal with signal 13 (exit 141, zero output), a library's
+    # background thread's included, wherever the main thread was. Exiting quietly
     # under ``hypergumbo explain | head`` is handled instead by ``main``,
     # which answers a ``BrokenPipeError`` on either stream with 141.
 

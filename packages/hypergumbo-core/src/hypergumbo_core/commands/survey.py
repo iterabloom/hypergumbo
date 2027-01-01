@@ -539,7 +539,6 @@ def run_survey(
             run-scripts, to reduce degree-0 noise.
         include_sketch_precomputed: If True (default), pre-extract config_info
             and readme_description for fast sketch generation.
-            Set False to skip this (avoids loading embedding model).
         progress: If True, show the run-status phase line (elapsed times) on
             stderr when it is a terminal (``run_status.reports_run``).
         reproducible: ``--reproducible``: content-derived run ids and fixed
@@ -560,7 +559,7 @@ def run_survey(
 
     # Default to cache directory if no explicit output path provided
     if out_path is None:
-        from ..sketch_embeddings import _get_results_cache_dir
+        from ..repo_cache import _get_results_cache_dir
         cache_dir = _get_results_cache_dir(repo_root, extra_excludes=extra_excludes)
         out_path = cache_dir / CANONICAL_SURVEY_FILENAME
 
@@ -1164,13 +1163,10 @@ def run_survey(
         print(_vendored_disclosure, file=sys.stderr)
 
     # Pre-extract sketch data (config, readme)
-    # This avoids needing to load the embedding model later in sketch mode
     from ..sketch import (
         _extract_config_info, _extract_readme_description,
-        ConfigExtractionMode,
     )
     # Pre-extract sketch data (config, readme) if requested
-    # This avoids reloading the embedding model when generating sketches later
     if include_sketch_precomputed:
         run_status.phase("Pre-computing sketch data: config")
         sketch_precomputed: dict[str, str | list[str] | None] = {}
@@ -1181,15 +1177,13 @@ def run_survey(
 
         held_back = frozenset(find_instruction_files(repo_root))
 
-        # Extract config info using HYBRID mode (best quality, uses embeddings)
         try:
             sketch_precomputed["config_info"] = _extract_config_info(
-                repo_root, mode=ConfigExtractionMode.HYBRID, held_back=held_back,
+                repo_root, held_back=held_back,
             )
         except Exception:  # pragma: no cover - graceful degradation
             sketch_precomputed["config_info"] = ""
 
-        # Extract README description (uses embedding model)
         run_status.phase("Pre-computing sketch data: README")
         try:
             sketch_precomputed["readme_description"] = _extract_readme_description(repo_root)

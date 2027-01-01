@@ -23,7 +23,6 @@ from pathlib import Path
 
 from hypergumbo_core import cli
 from hypergumbo_core.cli import (
-    ConfigExtractionMode,
     _generate_sketch_filename,
     _get_or_generate_comparison_sketch,
 )
@@ -67,11 +66,7 @@ class TestSketchStatsSerialization:
 _GEN_KWARGS = {
     "first_party_priority": True,
     "extra_excludes": [],
-    "config_extraction_mode": ConfigExtractionMode.HEURISTIC,
     "verbose": False,
-    "max_config_files": 15,
-    "fleximax_lines": 100,
-    "max_chunk_chars": 800,
     "language_proportional": False,
     "progress": False,
     "cached_results": {"profile": {}, "nodes": [], "edges": []},

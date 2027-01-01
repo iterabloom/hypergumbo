@@ -71,6 +71,7 @@ _MIN_README_INVOCATIONS = 10
 # Features/flags removed from the CLI. Their names must never reappear in help
 # output — a resurrected reference is exactly the INV-bugiz drift class.
 REMOVED_FEATURES: dict[str, str] = {
+    "embedding": "the sketch has no language model; help/docs must not offer one",
     "ripgrep": (
         "the ripgrep-vs-Python ranking fallback was removed; help/docs must "
         "not promise it (INV-bugiz)"

@@ -55,7 +55,7 @@ Each section consumes a fraction of **remaining** tokens (not total budget). Thi
 | Structure | Tree expands until 10 root-level directories shown |
 | Frameworks | Fixed: all detected frameworks (no limit) |
 | Tests | Fixed: summary line only |
-| Configuration | Heuristic lines + semantic embedding (HYBRID mode default) |
+| Configuration | What the manifests, build and test files state, by fixed rules |
 | Entry Points | 33% of remaining |
 | Data Models | 20% of remaining |
 | Source Files | 66% of remaining (if <300 left) or 25% (larger budgets) |
@@ -72,7 +72,7 @@ When `--with-source` is set, budget shifts dramatically from file listings to ac
 | Structure | Tree expands until 10 root-level directories shown | — |
 | Frameworks | Fixed: all detected frameworks (no limit) | — |
 | Tests | Fixed: summary line only | — |
-| Configuration | Heuristic lines + semantic embedding | — |
+| Configuration | What the manifests, build and test files state, by fixed rules | — |
 | Entry Points | 33% of remaining, and no more than **13%** of remaining or 2000 tokens, whichever is larger | A listing gives way to code; the floor keeps a small sketch's entry points |
 | Data Models | 20% of remaining, and no more than **8%** of remaining or 1500 tokens, whichever is larger | A listing gives way to code; the floor keeps a small sketch's models |
 | Source Files (list) | **10%** of remaining | Shrink: paths are low-value |
@@ -253,7 +253,7 @@ Two distinct centrality metrics exist:
 
 ### Negative
 
-* **Waterfall starvation**: Greedy early sections (especially Configuration with embeddings) can starve later sections.
+* **Waterfall starvation**: Greedy early sections can starve later sections.
 * **Fixed section order**: Users cannot reorder sections based on project characteristics.
 * **Magic numbers**: The percentage allocations (66%, 25%, 33%, 80%) are tuned heuristically, not derived from first principles.
 * **No user control**: Users cannot adjust section priorities or allocations.
