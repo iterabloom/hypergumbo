@@ -19,6 +19,7 @@ Rust and Go method calls reach the right function more often, more built-in type
 ### Added
 
 - **A test that calls the app through its test client is linked to the handler** (`TestClient(app).post("/orders")`, Flask, Django, `httpx`, or a pytest fixture that returns one), so `test-coverage` and reverse slices see it.
+- **An AWS Lambda handler is linked to its declaration** in a SAM, CloudFormation or `serverless.yml` file, so it no longer reads as dead code.
 - **A request through a client object is linked to its handler**: an `axios.create()` instance, Angular's `HttpClient`, `requests.Session`, `httpx.Client` or `aiohttp.ClientSession`, base URL included.
 - **`hypergumbo impact SYMBOL` says what a change to a function can reach**: the tests with a path to it, each path line by line, the callers no test was found for, and the files, network and processes it may touch. Nothing is run, and what the survey could not resolve is said beside the answer.
 - **`hypergumbo impact` with no symbol answers for your change**: what you have not committed, or a whole branch with `--since main`.

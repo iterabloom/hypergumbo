@@ -25,6 +25,7 @@ from __future__ import annotations
 import hypergumbo_core.linkers.argparse_dispatch as _argparse_dispatch_linker  # noqa: F401
 import hypergumbo_core.linkers.caddy_module_dispatch as _caddy_module_dispatch_linker  # noqa: F401
 import hypergumbo_core.linkers.cgo as _cgo_linker  # noqa: F401
+import hypergumbo_core.linkers.cloud_functions as _cloud_functions_linker  # noqa: F401
 import hypergumbo_core.linkers.containment as _containment_linker  # noqa: F401
 import hypergumbo_core.linkers.database_query as _database_query_linker  # noqa: F401
 import hypergumbo_core.linkers.di_resolution as _di_resolution_linker  # noqa: F401

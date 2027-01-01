@@ -54,6 +54,11 @@ pair carries a :class:`NameJoin` whose ``kind`` labels the JOIN (``literal``,
 ``constant``, ``unresolved``, ``variable``); a site's own ``kind`` is a
 separate, per-site fact.
 
+:class:`EnvironmentResolver` applies the same binding rules to a name bound to
+an environment variable (``QUEUE_URL = os.environ["ORDERS_URL"]``). The value
+is not in the source, but the variable's name is, and a deployment file that
+sets it says what it holds (``cloud_functions``).
+
 Why one module
 --------------
 The three linkers carried three copies of the same ``(literal, identifier)``
@@ -288,6 +293,62 @@ def is_bound_in(content: str, name: str, language: str) -> bool:
     one whose default or type holds parentheses (``(cb = (x) => x, name)``),
     which a caller that needs it looks for itself."""
     return _any_binder(_RULES[language], re.escape(name), content)
+
+
+# ---------------------------------------------------------------------------
+# Environment variables
+# ---------------------------------------------------------------------------
+
+_PY_ENV = (
+    r"""(?:os\.)?(?:environ\[\s*(?P<q>['"])(?P<v>\w+)(?P=q)\s*\]"""
+    r"""|(?:environ\.get|getenv)\(\s*['"](?P<r>\w+)['"]\s*(?:,[^()\n]*)?\))"""
+)
+_JS_ENV = (
+    r"""process\.env(?:\.(?P<v>\w+)|\[\s*['"](?P<r>\w+)['"]\s*\])!?"""
+    r"""(?:\s+as\s+string)?(?:\s*(?:\|\||\?\?)\s*['"][^'"\n]*['"])?"""
+)
+
+
+def _py_environment(n: str) -> str:
+    return rf"^{n}\s*(?::[^=\n]+)?=\s*{_PY_ENV}\s*$"
+
+
+def _js_environment(n: str) -> str:
+    return rf"^(?:export\s+)?(?:const|let|var)\s+{n}\s*(?::[^=\n]+)?=\s*{_JS_ENV}\s*;?\s*$"
+
+
+#: How a language reads an environment variable, and a constant bound to one.
+_ENVIRONMENT: dict[str, tuple[str, _LanguageRules]] = {
+    "python": (_PY_ENV, _LanguageRules((_py_environment,), _PY_BINDERS)),
+    "javascript": (_JS_ENV, _LanguageRules((_js_environment,), _JS_BINDERS)),
+    "typescript": (_JS_ENV, _LanguageRules((_js_environment,), _JS_BINDERS)),
+}
+
+
+class EnvironmentResolver(ConstantResolver):
+    """Names the environment variable an argument's value is read from."""
+
+    def __init__(self, content: str, language: str) -> None:
+        super().__init__(content, language)
+        self._read, self._rules = _ENVIRONMENT.get(language, ("", None))
+
+    def variable(self, written: str) -> str | None:
+        """The variable ``written`` reads, or ``None``.
+
+        ``written`` is the source from the argument's first character to the
+        end of its line. The argument is the read itself
+        (``os.environ["X"]``, ``process.env.X``) or a module-scope constant of
+        the same file bound to one, by :class:`ConstantResolver`'s rules.
+        Anything done to the value (``os.environ["X"] + "-dlq"``) makes it
+        another value, so the argument must end there.
+        """
+        if self._rules is None:
+            return None
+        direct = re.match(rf"{self._read}\s*(?:[,)}}\]]|$)", written)
+        if direct is not None:
+            return _string_value(direct)
+        name = re.match(r"([A-Za-z_$][\w$]*)\s*(?:[,)}\]]|$)", written)
+        return self.resolve(name.group(1)) if name else None
 
 
 def name_arg(

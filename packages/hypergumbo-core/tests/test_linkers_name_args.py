@@ -14,6 +14,7 @@ from hypergumbo_core.linkers._name_args import (
     KIND_VARIABLE,
     NAME_ARG_RE,
     ConstantResolver,
+    EnvironmentResolver,
     NameArg,
     NameJoin,
     name_arg,
@@ -192,3 +193,8 @@ def test_pair_scope_and_casefold():
     assert [r for _, r, _ in joined] == [b]
     assert len(_pairs([a], [b, c])) == 1
     assert len(_pairs([a], [b, c], casefold=True)) == 2
+
+
+def test_a_language_without_a_rule_reads_no_environment_variable():
+    """Java has constants to resolve and no environment read this module knows."""
+    assert EnvironmentResolver('System.getenv("URL")', "java").variable('System.getenv("URL")') is None

@@ -25,6 +25,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | build_target | Infrastructure | Build manifest files (`Dockerfile`, `Makefile`, entry scripts) → `main()` function or equivalent entry point. |
 | caddy_module_dispatch | Framework | Caddy module structs (identified by the `CaddyModule()` marker method) → their framework-called handler methods via `dispatches_to` edges. |
 | cgo | Bridge | Go `C.funcName()` calls via `import "C"` pseudo-package ↔ C/C++ function implementations. |
+| cloud_functions | Framework | A function a cloud deployment file declares → the handler it names, via `dispatches_to`: AWS SAM and CloudFormation templates, `serverless.yml`; Python, JavaScript / TypeScript and JVM handlers, looked up by path. Each HTTP event becomes a route, so a client's request reaches the handler, and an SQS send `event_publishes` to the functions the queue starts when the file sets the variable the sender reads. |
 | containment | Infrastructure | Class / interface symbols → their member method / getter / setter symbols via `contains` edges. Consumed by slice, method-call-recovery, and other linkers that assume structural containment. |
 | controller_routes | Framework | Symbols tagged `concept: controller` (class groupings per framework YAML) → the route-handler method symbols whose spans nest within the controller's span in the same file, via `contains_routes` edges (NestJS, Spring Boot, ASP.NET, Laravel, Symfony, Phoenix, Micronaut, Ktor, Grails, CakePHP). |
 | crypto_flow | Protocol | Cryptographic API call sites (WebCrypto in JS/TS, `aes-gcm` in Rust, similar in others) connected by key-material and ciphertext flow. |
@@ -89,7 +90,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | xpidl_interface | Framework | Gecko XPCOM: each method and attribute of an `.idl` interface → the C++ methods (`GetFoo` / `SetFoo` for an attribute) of every class deriving from it, via `dispatches_to`. |
 | yjs_crdt | Framework | Yjs shared-type reactive data flow — writers → observers via `crdt_publishes` edges. |
 
-**Count:** 70 linkers — Protocol 11, Bridge 12, Framework 36, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
+**Count:** 71 linkers — Protocol 11, Bridge 12, Framework 37, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
 
 Subcategory assignments above are the initial baseline per ADR-3bbb Appendix B; borderline cases (e.g., `grpc` is framework-specific in protocol but cross-language in use) are documented in that ADR's appendix and will be refined as the subcategory vocabulary matures.
 
