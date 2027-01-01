@@ -33,3 +33,19 @@
   clock: 3  # 4de1
   nonce: 4de1  # 4de1
   message: "Queued by the owner, 2026-12-31 evening: after the six pull requests in hand, before the memory items, in as few pull requests as reasonable. A pull request of its own: unrelated to the other two, and a change to .githooks/ would need the owner's approval. The mechanism is to be reproduced first."  # 4de1
+- op: update  # 7604
+  at: '2027-01-01T10:21:00Z'  # 7604
+  by: agent  # 7604
+  actor: jgstern_agent  # 7604
+  clock: 4  # 7604
+  nonce: '7604'  # 7604
+  set:  # 7604
+    status: done  # 7604
+    pr_ref: 9c810bc62  # 7604
+- op: discuss  # 4f2c
+  at: '2027-01-01T10:21:00Z'  # 4f2c
+  by: agent  # 4f2c
+  actor: jgstern_agent  # 4f2c
+  clock: 5  # 4f2c
+  nonce: 4f2c  # 4f2c
+  message: "Done, merged 2027-01-01 as 9c810bc62 (dev).\n\nMECHANISM (b) and (a) together: the journal is never emptied, and the checkout hook put back every journalled op the branch lacked, merged ones too. Now a file is left alone when the sync target (the remote-tracking branch of the config's sync section) already holds every op it lacks.\n\nTHE ITEM'S REPRO, RE-RUN in the main checkout with the hooks on: branch jgstern-agent/fix/worker-waits-for-room cut at 9c810bc62; a note written on dev and synced (ebd4df70b, push path); `git checkout <branch>`: `git status --short` prints nothing, and the branch lacks the synced op. `git checkout dev` back: clean.\nTests in throwaway repositories with the hooks installed: TestACheckoutAfterASync (tests/test_sync_push_backend.py), for the push path, for the pull-request path, and for an op that is really pending, which still comes back.\n\nNOT ASSERTED: a branch cut before 9c810bc62 is helped. The hook runs the tracker code of the branch checked out, so such a branch still shows it until it is rebased. Ops merged since the last fetch count as pending.\nRESIDUAL: none filed."  # 4f2c
