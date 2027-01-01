@@ -397,6 +397,19 @@ def build_impact(
     }
 
 
+def tests_with_a_path(graph: _Map, languages: Iterable[str | None]) -> int:
+    """How many tests have a path into code under test of these languages, by
+    the walk the listed tests are found with."""
+    families = {call_family(language) for language in languages}
+    under_test = [
+        node["id"] for node in graph.nodes
+        if node["kind"] in CALLABLE_KINDS and not is_test_symbol(node)
+        and call_family(node.get("language")) in families
+    ]
+    walk = nearest(under_test, graph.users, graph.by_id, stop=graph.ends_backward)
+    return sum(graph.roles.get(i) == TEST for i in walk.depth)
+
+
 def _reached_by(graph: _Map, targets: list[str], start: list[str], max_hops: int) -> Row:
     """The backward half: tests, other callers, and what is neither."""
     roles = graph.roles
@@ -410,17 +423,7 @@ def _reached_by(graph: _Map, targets: list[str], start: list[str], max_hops: int
     listed_to = max(max_hops, walk.depth[tests[0]]) if tests else None
 
     in_survey = sum(role == TEST for role in roles.values())
-    families = {call_family(graph.by_id[i].get("language")) for i in targets}
-    # By the walk the listed tests are found with, from all code under test.
-    under_test = [
-        node["id"] for node in graph.nodes
-        if node["kind"] in CALLABLE_KINDS and not is_test_symbol(node)
-        and call_family(node.get("language")) in families
-    ]
-    with_tied_call = sum(
-        roles.get(i) == TEST
-        for i in nearest(under_test, graph.users, graph.by_id, stop=graph.ends_backward).depth
-    )
+    with_tied_call = tests_with_a_path(graph, {graph.by_id[i].get("language") for i in targets})
     if tests:
         status = "found"
     elif not in_survey:

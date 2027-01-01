@@ -258,6 +258,26 @@ modules:
       commands:
       - uninstall-embeddings
       purpose: remove sentence-transformers (optionally PyTorch)
+  hypergumbo_core.commands.impact_change:
+    sites:
+    - function: plain_survey
+      primitive: os.environ.__delitem__
+      family: env_write
+      count: 1
+      zone: in_process
+      commands:
+      - impact (with no SYMBOL, when the change took lines out)
+      purpose: 'take the five backend variables out again after the survey of the changed
+        files: the first half of the restore'
+    - function: plain_survey
+      primitive: os.environ.update
+      family: env_write
+      count: 2
+      zone: in_process
+      commands:
+      - impact (with no SYMBOL, when the change took lines out)
+      purpose: turn the five semantic backends off for the survey of the two versions of the
+        changed files, which needs names only, then put the caller's own values back
   hypergumbo_core.cycle_log:
     zone: dev_zone
     commands:

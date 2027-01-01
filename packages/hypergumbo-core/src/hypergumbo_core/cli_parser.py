@@ -954,6 +954,8 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input."""
     # hypergumbo impact
     impact_epilog = """\
 Examples:
+  hypergumbo impact                         # What you changed and have not committed
+  hypergumbo impact --since main            # Everything on this branch
   hypergumbo impact parse_config            # Tests that reach it, and what it can touch
   hypergumbo impact Session.prepare         # One method
   hypergumbo impact Session                 # A class: every method in it
@@ -961,7 +963,12 @@ Examples:
   hypergumbo impact merge --max-hops 3      # List tests up to 3 steps away
   hypergumbo impact merge --format json     # The whole answer for a program
 
-Read the answer in two halves. Backward: the tests that reach the symbol, each
+With no SYMBOL the answer is about the functions and types you changed: those
+with no test found come first, then the tests to read, starting with the fewest
+that between them reach every changed symbol. Changed lines outside a function
+and definitions you removed are listed apart.
+
+With a SYMBOL, read the answer in two halves. Backward: the tests that reach the symbol, each
 with one shortest path, line by line; then the callers no listed test goes
 through. Forward: the files, network, environment and other outside systems the
 symbol can lead to.
@@ -980,19 +987,29 @@ The symbol is a full name, or the end of one (prepare for Session.prepare). A
 name that fits several symbols is refused with the text that selects each.
 
 Exit codes: 0 answered, also when no test was found; 2 the name is unknown or
-fits several symbols, or a flag or input file is wrong."""
+fits several symbols, --since names no commit, or a flag or input file is wrong."""
 
     p_impact = sub.add_parser(
         "impact",
-        help="Show which tests reach a symbol and what outside systems it can touch",
+        help="Show which tests reach your change, or a symbol, and what outside systems it can touch",
         epilog=impact_epilog,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p_impact.add_argument(
         "symbol",
-        help="Function, method, constructor or type to answer for, by its full name",
+        nargs="?",
+        default=None,
+        help="Function, method, constructor or type to answer for, by its full name "
+             "(default: what the working tree changes)",
     )
     _add_path_argument(p_impact)
+    p_impact.add_argument(
+        "--since",
+        default=None,
+        metavar="COMMIT",
+        help="Answer for everything changed since this commit, branch or tag, up to the "
+             "files as they are; for a branch, since this one left it (default: HEAD)",
+    )
     _add_input_argument(p_impact)
     p_impact.add_argument(
         "--file",
@@ -1013,10 +1030,10 @@ fits several symbols, or a flag or input file is wrong."""
     p_impact.add_argument(
         "--limit",
         type=_nonneg_int_arg("--limit"),
-        default=5,
+        default=None,
         metavar="N",
-        help="Show at most N entries of each list (default: 5; 0 shows all). "
-             "Every total counts them all.",
+        help="Show at most N entries of each list (default: 5, or 10 for a change; "
+             "0 shows all). Every total counts them all.",
     )
     p_impact.add_argument(
         "--format", choices=["text", "json"], default="text",

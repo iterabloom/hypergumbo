@@ -1,5 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""``hypergumbo impact``: which tests reach a symbol, and what it can touch.
+"""``hypergumbo impact``: which tests reach a symbol, or a change, and what it
+can touch.
+
+WITH NO SYMBOL the question is about the change in the working tree:
+:func:`_change`, answered by ``impact_change``. The rest of this text is about
+one symbol.
 
 ``impact_model.build_impact`` works out the answer. This module finds the
 symbol the user named, says how good the survey behind the answer is, and
@@ -23,9 +28,7 @@ given with ``--input``, or one lying in the repository's root, nothing compared
 the two, so it is null and the text says so. ``survey.incomplete`` holds a
 sentence for each part of the code the survey says it does not cover.
 
-ONE DOCUMENT. :func:`render_text` is given the JSON document and nothing else,
-so the text says nothing the JSON does not. Names and paths are the
-repository's own text and go through ``terminal_text.visible``. An ambiguous or
+ONE DOCUMENT. ``impact_text`` prints from the JSON document. An ambiguous or
 unknown name is bad input: exit 2, with the choices on stderr, or on stdout as
 the document under ``--format json``. No test found is an answer: exit 0.
 """
@@ -33,7 +36,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import shlex
 import sys
 from collections.abc import Collection
@@ -41,17 +43,18 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ..axis_meta_keys import call_family_edge_types
-from ..change_reach import CALLABLE_KINDS, HELPER, RUNS_BODY, SETUP, UNMARKED, place
+from ..change_reach import CALLABLE_KINDS, place
+from ..changed_files import ChangesError, changes_since
 from ..ir import Symbol
 from ..member_names import member_short_name
 from ..paths import path_ends_with
-from ..ranking import STATIC_TEST_REACH_BLIND_SPOT
 from ..schema import IMPACT_SCHEMA_VERSION
 from ..slice import find_named_nodes
 from ..supply_chain import collect_first_party_package_names
 from ..symbol_kinds import container_kind_names, type_like_kind_names
-from ..terminal_text import visible
+from .impact_change import build_change, removed_definitions
 from .impact_model import build_impact, same_declaration_groups
+from .impact_text import _count, render_change, render_text
 from .io_catalogs import _resolve_io_catalogs
 from .output import _print_output_summary, add_schema_envelope
 from .substrate import (
@@ -61,6 +64,9 @@ from .substrate import (
 )
 
 Row = dict[str, Any]
+
+#: Entries shown of each list unless ``--limit`` says: a change has many symbols.
+_SYMBOL_LIMIT, _CHANGE_LIMIT = 5, 10
 
 
 class _Names:
@@ -167,10 +173,6 @@ def _resolved(names: _Names, symbol: str, file: str | None, limit: int) -> Row:
     }
 
 
-def _count(number: int, noun: str) -> str:
-    return f"{number} {noun}{'' if number == 1 else 's'}"
-
-
 def _incomplete(limits: Mapping[str, Any]) -> list[str]:
     """What the survey says it left out, a sentence each."""
     said = [str(reason)] if (reason := limits.get("partial_results_reason")) else []
@@ -200,9 +202,69 @@ def _survey(behavior_map: Mapping[str, Any], path: Path, matches_tree: bool) -> 
     }
 
 
+def _change(args: argparse.Namespace) -> int:
+    """Print what the changes since ``--since`` can reach."""
+    repo_root = Path(args.path).resolve()
+    if args.file or args.input:
+        flag = "--file" if args.file else "--input"
+        print(f"error: {flag} needs a SYMBOL: a change is read from the files as they are.",
+              file=sys.stderr)
+        return 2
+    since = args.since or "HEAD"
+    try:
+        changes = changes_since(repo_root, since)
+    except ChangesError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    # Before the survey, whose file index is the one that must stay in effect.
+    removed = removed_definitions(changes)
+    answer: Row = {"change": None, "tests": None, "effects": None}
+    survey: Row | None = None
+    generated_files: list[str] = []
+    limit = _CHANGE_LIMIT if args.limit is None else args.limit
+    if changes.files:
+        input_path, was_cached, generated_files = _get_or_run_analysis(
+            repo_root, show_progress=True, minimal=args.minimal)
+        behavior_map = _load_command_substrate(input_path)
+        survey = _survey(
+            behavior_map, input_path, not was_cached or input_path.parent != repo_root)
+        graph = {key: behavior_map.get(key) or [] for key in ("nodes", "edges")}
+        names = _Names(graph["nodes"], graph["edges"])
+
+        def catalogs_for(languages: set[str]) -> tuple[dict[str, Any], Collection[str]]:
+            resolved = _resolve_io_catalogs(args, languages, repo_root=repo_root)
+            return resolved.catalogs, resolved.unsupported
+
+        answer = build_change(
+            graph, changes, removed, catalogs_for, symbols=names.symbols, choice=names.choice,
+            max_hops=args.max_hops, limit=limit,
+            first_party_packages=frozenset(collect_first_party_package_names(repo_root)),
+        )
+    response = add_schema_envelope({
+        "status": "answered" if changes.files else "no_changes",
+        "query": {"symbol": None, "since": since, "max_hops": args.max_hops, "limit": limit},
+        "commit": changes.commit, "survey": survey, **answer,
+    }, view="impact", schema_version=IMPACT_SCHEMA_VERSION)
+    as_json = args.format == "json"
+    print(json.dumps(response, indent=2) if as_json else render_change(response))
+    _print_output_summary(
+        "impact", generated_files, stdout_output=True, file=sys.stderr if as_json else None)
+    return 0
+
+
 @_restores_declaration
 def cmd_impact(args: argparse.Namespace) -> int:
-    """Print what a change to one symbol can reach: its tests and its outside systems."""
+    """Print what a change can reach, to one symbol or as the files show it."""
+    if args.symbol is not None and args.since is not None:
+        # ``impact --since main some/folder``: the one word is the folder.
+        if args.path != ".":
+            print("error: --since asks about a change; leave out the SYMBOL.", file=sys.stderr)
+            return 2
+        args.path, args.symbol = args.symbol, None
+    if args.symbol is None:
+        return _change(args)
+    if args.limit is None:
+        args.limit = _SYMBOL_LIMIT
     repo_root = Path(args.path).resolve()
     input_path, was_cached, generated_files = _get_or_run_analysis(
         repo_root, explicit_input=args.input, show_progress=True, minimal=args.minimal,
@@ -247,339 +309,3 @@ def cmd_impact(args: argparse.Namespace) -> int:
         "impact", generated_files, stdout_output=True, file=sys.stderr if as_json else None,
     )
     return 0
-
-
-# ---- the text, from the document alone
-
-#: Where the second column starts.
-_WIDTH = 52
-
-#: How a step reads, by its ``relation``.
-_VERBS = {
-    "calls": "calls {}",
-    "dispatches_to": "may dispatch to {}",
-    "wraps": "wraps {}",
-    "references": "passes or stores {}",
-    "decorated_by": "is decorated by {}",
-    "implements": "is implemented over gRPC by {}",
-    RUNS_BODY: "runs the body of {}",
-}
-
-#: A function written as an argument has no name of its own; the survey names
-#: it after the call it is handed to.
-_CALLBACK = re.compile(r"_cb_(.+)")
-
-_ROLES = {
-    SETUP: "set-up", HELPER: "test helper", UNMARKED: "test code, not recognised as a test",
-}
-
-
-def _name(node: Row) -> str:
-    """The node's name as a reader would say it."""
-    callback = _CALLBACK.fullmatch(member_short_name(node["name"]))
-    if callback is None:
-        return str(node["name"])
-    return "unnamed function" if callback[1] == "anonymous" else f"function passed to {callback[1]}()"
-
-
-def _at(node: Row, line: int | None = None) -> str:
-    line = line or (None if node["kind"] == "file" else node["line"])
-    return node["path"] if line is None else f"{node['path']}:{line}"
-
-
-def _row(indent: int, left: str, right: str) -> str:
-    return f"{' ' * indent}{left:<{_WIDTH - indent}}  {right}".rstrip()
-
-
-def _first_three(listed: Row) -> Row:
-    return {**listed, "shown": listed["shown"][:3]}
-
-
-def _more(listed: Row, indent: int, noun: str = "") -> list[str]:
-    """The line under a list that was cut."""
-    left = listed["total"] - len(listed["shown"])
-    if not left:
-        return []
-    what = f"{left} more" + (f" {noun}{'' if left == 1 else 's'}" if noun else "")
-    return [f"{' ' * indent}and {what} (--limit 0 lists all)"]
-
-
-def _inline(listed: Row) -> str:
-    left = listed["total"] - len(listed["shown"])
-    return ", ".join(listed["shown"]) + (f" and {left} more" if left else "")
-
-
-def _language(response: Row) -> str:
-    return response["targets"][0]["language"] or "its language's"
-
-
-def _step(step: Row) -> str:
-    """One step of a path, in the file of the step before it."""
-    line = f"line {step['from_line']} " if step["from_line"] else ""
-    name, notes = _name(step), []
-    if step["one_of"]:
-        said = f"constructs, may run {name}"
-        notes.append(f"one of {step['one_of']}")
-    elif step["relation"] != "instantiates":
-        said = _VERBS[step["relation"]].format(name)
-    elif step["kind"] in CALLABLE_KINDS:
-        said = f"constructs, running {name}"
-    else:
-        said = f"constructs {name}"
-    if step["basis"] == "inferred":
-        notes.append("inferred")
-    return line + said + (f" ({', '.join(notes)})" if notes else "")
-
-
-def render_text(response: Row) -> str:
-    """The document as text, control characters in it made visible."""
-    lines = _refused(response) if response["status"] != "answered" else [
-        *_heading(response), "", *_tests(response), *_others(response), "", *_effects(response),
-        *_closing(response),
-    ]
-    return "\n".join(visible(line) for line in lines)
-
-
-def _refused(response: Row) -> list[str]:
-    choices, symbol = response["choices"], response["query"]["symbol"]
-    if not choices["total"]:
-        return [response["message"], f"Try: hypergumbo search {shlex.quote(symbol)}"]
-    heading = (
-        "Write one of these in its place:" if response["status"] == "ambiguous"
-        else "Similar names:"
-    )
-    return [
-        response["message"], heading,
-        *(_row(2, row["argument"], f"{row['kind']}, {_at(row)}") for row in choices["shown"]),
-        *_more(choices, 2),
-    ]
-
-
-def _heading(response: Row) -> list[str]:
-    survey, lines = response["survey"], []
-    for node in response["targets"]:
-        held = " and its methods" if node["kind"] in type_like_kind_names() else ""
-        lines.append(_row(0, f"{_name(node)} ({node['kind']}){held}", _at(node)))
-    if not survey["matches_tree"]:
-        lines.append(f"From {survey['path']}; not compared with the files on disk.")
-    return lines + [f"Incomplete survey: {sentence}." for sentence in survey["incomplete"]]
-
-
-def _tests(response: Row) -> list[str]:
-    tests, name = response["tests"], _name(response["targets"][0])
-    in_survey, tied = tests["in_survey"], tests["with_tied_call"]
-    language = _language(response)
-    if tests["status"] == "found":
-        return _tests_found(response)
-    if tests["status"] == "no_test_code":
-        return [
-            "No test function was recognised in this survey. "
-            "If tests were left out of it (-e), it cannot say.",
-        ]
-    if tests["status"] == "no_test_calls_tied":
-        none = "The one test" if in_survey == 1 else f"None of the {in_survey} tests"
-        return [
-            f"Tests: not known. {none} in this survey has {'no' if in_survey == 1 else 'a'} path "
-            f"into {language} code under test,",
-            f"so it cannot say which tests reach {name}.",
-        ]
-    return [
-        f"No path from a recognised test to {name} was found. "
-        "That is not evidence that no test runs it.",
-        *_blind_spots(),
-        f"{tied} of the {_count(in_survey, 'test')} in this survey "
-        f"{'has' if tied == 1 else 'have'} a path into {language} code under test.",
-    ]
-
-
-def _blind_spots() -> list[str]:
-    return [
-        f"{STATIC_TEST_REACH_BLIND_SPOT[0].upper()}{STATIC_TEST_REACH_BLIND_SPOT[1:]}.",
-        "Calls this survey could not resolve are not followed either.",
-    ]
-
-
-def _tests_found(response: Row) -> list[str]:
-    tests, max_hops = response["tests"], response["query"]["max_hops"]
-    listed_to, groups = tests["listed_to"], tests["groups"]
-    by_steps = {int(steps): count for steps, count in tests["by_steps"].items()}
-    near = sum(count for steps, count in by_steps.items() if steps <= listed_to)
-    if listed_to > max_hops:
-        lines = [
-            f"No test found within {_count(max_hops, 'step')}. "
-            f"The nearest {'is' if near == 1 else 'are'} {listed_to} steps away: "
-            f"{_count(near, 'test')}."
-        ]
-    else:
-        lines = [f"{_count(near, 'test')} found within {_count(listed_to, 'step')}."]
-    if min(by_steps) > 2:
-        lines.append(
-            "Nearest does not mean most relevant: a text search in the tests may serve better."
-        )
-    beyond = {steps: count for steps, count in by_steps.items() if steps > listed_to}
-    if beyond:
-        far, first = sum(beyond.values()), min(beyond)
-        lines.append(
-            f"{far} more {'is' if far == 1 else 'are'} farther, "
-            f"from {first} steps away (--max-hops {first})."
-        )
-    in_survey, tied = tests["in_survey"], tests["with_tied_call"]
-    if tied * 2 < in_survey:
-        lines.append(
-            f"Only {tied} of the {in_survey} tests in this survey "
-            f"{'has' if tied == 1 else 'have'} a path into "
-            f"{_language(response)} code under test, so others may reach it unseen."
-        )
-    for group in groups["shown"]:
-        lines += ["", *_group(group)]
-    if left := _more(groups, 0, "group"):
-        lines += ["", *left]
-    if sum(group["tests"]["total"] for group in groups["shown"]) > near:
-        lines += ["", "A test that goes through several callers is listed under each."]
-    return lines
-
-
-def _group(group: Row) -> list[str]:
-    """The tests that come through one caller, the first with its path."""
-    through, listed = group["through"], group["tests"]
-    first, *rest = listed["shown"]
-    tests = _count(listed["total"], "test")
-    return [
-        f"{tests} directly" if through is None
-        else _row(0, f"{tests} through {_name(through)}", _at(through)),
-        _row(2, _name(first), _at(first)),
-        *(_row(4, _step(step), _at(step)) for step in group["path"]),
-        *(_row(2, _name(test), _at(test)) for test in rest),
-        *_more(listed, 2),
-    ]
-
-
-def _use(row: Row) -> str:
-    """How a caller uses the target, where it does not simply call it."""
-    if row["relation"] in _VERBS and row["relation"] != "calls":
-        return "  " + _VERBS[row["relation"]].format("it")
-    return "  (inferred)" if row["basis"] == "inferred" else ""
-
-
-def _others(response: Row) -> list[str]:
-    """What else uses the target, a section each; an empty one is not printed."""
-    tests, lines = response["tests"], []
-
-    def section(heading: Sequence[str], listed: Row, rows: Iterable[str]) -> None:
-        if listed["total"]:
-            lines.extend(["", *heading, *rows, *_more(listed, 2)])
-
-    also = response["also_reached_by"]
-    heading = ["Also reached from other test code, or from the body of a file or a type"]
-    if any(row["role"] == SETUP for row in also["shown"]):
-        heading.append("(which tests the set-up code runs for is not known here)")
-    if any(row["role"] == "body" and row["test_code"] for row in also["shown"]):
-        heading.append("(the test blocks of a test file may be tests this survey does not name)")
-    body = "in the {}'s own body"
-    section(heading, also, (
-        _row(2, _name(row), f"{_at(row)}  "
-             + (_ROLES.get(row["role"]) or body.format("file" if row["kind"] == "file" else "type"))
-             + (f", {row['steps']} steps away" if row["steps"] > 1 else ""))
-        for row in also["shown"]
-    ))
-    callers = response["other_callers"]
-    section(
-        [f"Used by, with no test found within {_count(tests['listed_to'], 'step')}"
-         if tests["status"] == "found" else "Used by"],
-        callers, (_row(2, _name(row), _at(row) + _use(row)) for row in callers["shown"]),
-    )
-    possible, targets = response["possible_callers"], {n["id"] for n in response["targets"]}
-    section(
-        ["Calls that may reach it: the name fits, but what they run is not known. "
-         "Not counted above"],
-        possible, (
-            _row(2, _name(row), _at(row, row["from_line"]) + (
-                "" if row["onto"]["id"] in targets else f"  may run {_name(row['onto'])}"))
-            for row in possible["shown"]
-        ),
-    )
-    return lines
-
-
-def _effects(response: Row) -> list[str]:
-    effects, name = response["effects"], _name(response["targets"][0])
-    without = ", ".join(effects["languages_without_catalogue"])
-    calls, possible, unknown = effects["calls"], effects["possible_calls"], effects["unknown"]
-    unmatched, everything = effects["unmatched"], response["query"]["limit"] == 0
-    if effects["status"] == "not_checked":
-        lines = [f"Outside systems: not known. hypergumbo has no I/O catalogue for {without}."]
-    elif effects["status"] == "found":
-        wide = max(len(row["boundary"]) for row in calls["shown"])
-        lines = [
-            f"Outside systems on paths forward from {name} "
-            "(whether a run takes the path is not known)",
-            *(_effect(row, wide) for row in calls["shown"]), *_more(calls, 2),
-        ]
-    else:
-        paths = "any path forward"
-        if possible["total"] or unmatched["calls"]:
-            paths = "the resolved paths"
-        lines = [f"Outside systems: no known I/O call on {paths} from {name}."]
-    if possible["total"]:
-        lines += _may_run(response, effects["unresolved_calls"], possible)
-    if unmatched["calls"]:
-        names = unmatched["names"] if everything else _first_three(unmatched["names"])
-        lines.append(
-            f"  {_count(unmatched['calls'], 'call')} on the way "
-            f"{'is' if unmatched['calls'] == 1 else 'are'} not resolved, "
-            f"and what {'it runs' if unmatched['calls'] == 1 else 'they run'} is not known: "
-            f"{_inline(names)}."
-        )
-    if unknown["calls"]:
-        lines.append(
-            f"  I/O not known: {_count(unknown['calls'], 'call')} into "
-            f"{_inline(unknown['modules'])}, whose source was not analysed."
-        )
-    if without and effects["status"] != "not_checked":
-        lines.append(f"  Not checked for {without}: no I/O catalogue.")
-    return lines
-
-
-def _may_run(response: Row, calls: int, possible: Row) -> list[str]:
-    """What the unresolved calls on the way may run: the first three that lead
-    outside, and nothing where none does. ``--limit 0`` lists all."""
-    if response["query"]["limit"]:
-        leading = [row for row in possible["shown"] if row["reaches"] != []]
-        possible = _first_three({**possible, "shown": leading})
-    if not possible["shown"]:
-        return []
-    one = calls == 1
-    return [
-        f"  {_count(calls, 'call')} on the way {'is' if one else 'are'} not resolved; "
-        f"by name {'it' if one else 'they'} may run:",
-        *(_row(4, _name(row), f"{_at(row)}  {_reaches(row)}") for row in possible["shown"]),
-        *_more(possible, 4),
-    ]
-
-
-def _effect(row: Row, wide: int) -> str:
-    steps = f", {_count(row['steps'], 'step')} away" if row["steps"] else ""
-    return _row(
-        2, f"{row['boundary']:<{wide}}  {row['primitive']}",
-        f"{_at(row['caller'], row['line'])}  in {_name(row['caller'])}{steps}",
-    )
-
-
-def _reaches(row: Row) -> str:
-    if row["reaches"] is None:
-        return "its I/O is not known"
-    return f"reaches {', '.join(row['reaches'])}" if row["reaches"] else "no known I/O"
-
-
-def _closing(response: Row) -> list[str]:
-    groups = (response["tests"]["groups"] or {"shown": []})["shown"]
-    lines = []
-    if response["tests"]["status"] == "found":
-        lines += ["", "These are paths in the code, not test results.", *_blind_spots()]
-    steps = [step for group in groups for step in group["path"]]
-    if any(step["basis"] == "inferred" for step in [*steps, *response["other_callers"]["shown"]]):
-        lines.append(
-            "(inferred): found by a name, a type or a stored function; "
-            "the line may run something else."
-        )
-    return lines

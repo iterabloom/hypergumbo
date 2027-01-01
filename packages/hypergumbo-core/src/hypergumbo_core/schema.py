@@ -187,7 +187,7 @@ DEAD_CODE_MAYBE_SCHEMA_VERSION = "0.8.0"
 REPEAT_FINDER_SCHEMA_VERSION = "0.2.0"
 # Version of the ``impact`` envelope: its own from the start, because the view's
 # shape grows with the command. Additions bump MINOR.
-IMPACT_SCHEMA_VERSION = "0.1.0"
+IMPACT_SCHEMA_VERSION = "0.2.0"
 # Format is ``hypergumbo-evidence-vMAJOR.MINOR`` (spec Appendix C): bump MINOR
 # for a refinement (new evidence types, new evidence handling, re-derived
 # scores in the same bands), MAJOR for an incompatible change.

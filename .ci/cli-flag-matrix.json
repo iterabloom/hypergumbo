@@ -123,6 +123,7 @@
     "--minimal",
     "--no-default-overlays",
     "--path",
+    "--since",
     "-h"
   ],
   "init-catalogs": [

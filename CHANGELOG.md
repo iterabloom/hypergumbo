@@ -21,6 +21,7 @@ Rust and Go method calls reach the right function more often, more built-in type
 - **A test that calls the app through its test client is linked to the handler** (`TestClient(app).post("/orders")`, Flask, Django, `httpx`, or a pytest fixture that returns one), so `test-coverage` and reverse slices see it.
 - **A request through a client object is linked to its handler**: an `axios.create()` instance, Angular's `HttpClient`, `requests.Session`, `httpx.Client` or `aiohttp.ClientSession`, base URL included.
 - **`hypergumbo impact SYMBOL` says what a change to a function can reach**: the tests with a path to it, each path line by line, the callers no test was found for, and the files, network and processes it may touch. Nothing is run, and what the survey could not resolve is said beside the answer.
+- **`hypergumbo impact` with no symbol answers for your change**: what you have not committed, or a whole branch with `--since main`.
 - **Reading the host's locale is a finding in JavaScript.** Constructing an `Intl` formatter (`new Intl.NumberFormat()`) or calling `Intl.DateTimeFormat()` is a `host_info_read`.
 - **A JavaScript construction through a global is in the map** (`new window.WebSocket(url)`). It was missing.
 - **51 more JavaScript names are read in full**, among them `URL`, `AbortController`, `Event`, `Storage` and `TextDecoder`: a call on one no longer withholds `verify-claims`' all-clear, and one on a value typed `Storage` is reported as a browser-storage read or write. The [survey](docs/surveys/javascript-builtin-and-dom-type-io-verdicts.md) lists the 32 still withheld, and why.
@@ -32,7 +33,6 @@ Rust and Go method calls reach the right function more often, more built-in type
 - **A route with a converter is matched** (`/orders/<int:id>` in Flask and Django, `/orders/{id:int}` in Starlette). A client call to one had no edge.
 - **A JavaScript `fetch` is linked by the method its options state.** ``fetch(`/items/${id}`, {method: 'POST'})`` was linked to the GET handler. A method held in a variable is no longer assumed to be GET.
 - **A TypeScript call with type arguments after `await` or another operator is in the map** (`await api.get<Order>(url)`). It was read as no call.
-- **A slice crosses a queue or an event**, from the function that publishes to the one that consumes, and back. It stopped at the topic. `sketch` no longer lists topics as key symbols.
 - **A slice crosses a queue or an event**, from the function that publishes to the one that consumes, and back. It stopped at the topic. An event is crossed when its name is specific (`peer-left`, not `data`). `sketch` no longer lists topics as key symbols.
 - **A Rust method call is no longer mistaken for a module's function.** `w.write(b)` beside `use std::fs::write` was reported as a file write, and `trim` on a string from `fs::read_to_string` was filed under `std::fs`.
 - **A Rust value that a library returned is no longer matched to your only method of that name.** On ripgrep, 9 wrong targets are gone; 5 calls gain the right one.
