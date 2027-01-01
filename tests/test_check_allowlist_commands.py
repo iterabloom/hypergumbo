@@ -395,7 +395,7 @@ def test_rustup_has_a_stand_in_and_is_stood_in_when_absent(tmp_path, monkeypatch
     reported them NOT CHECKED on every run."""
     stand = gate.make_stand_ins(tmp_path, missing={"rustup"})
     out = subprocess.run(["rustup", "component", "add", "rust-analyzer"],
-                         env={"PATH": str(stand["bin"])}, capture_output=True, text=True)
+                         env={"PATH": str(stand)}, capture_output=True, text=True)
     assert out.returncode == 0
     monkeypatch.setattr(gate.shutil, "which", lambda name: None)
     assert "rustup" in gate._missing_tools(force_stand_ins=False)

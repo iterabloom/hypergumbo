@@ -54,7 +54,7 @@ A batteries-included builder for Node.js.
 
 
 def _lines(text: str) -> str:
-    return " ".join(line.strip() for line in description_lines(text) if line.strip())
+    return " ".join(line.strip() for line in description_lines(text.splitlines()) if line.strip())
 
 
 def _heuristic(tmp_path: Path, text: str, name: str = "README.md") -> str:
