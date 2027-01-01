@@ -12,7 +12,7 @@ hypergumbo is a local-first CLI that generates surveys and sketches from source 
 pip install hypergumbo
 ```
 
-> Requires Python 3.10+. For the optional extras (type-checker backends, embeddings, gitleaks, grammars), run `hypergumbo add-extras` after installing, or `hypergumbo install-backend scip-python` for one backend.
+> Requires Python 3.10+. For the optional extras (type-checker backends, gitleaks, grammars), run `hypergumbo add-extras` after installing, or `hypergumbo install-backend scip-python` for one backend.
 
 > Installing on a personal machine? Read the [Security](https://github.com/iterabloom/hypergumbo/blob/dev/README.md#security-as-of-2026-12) section first: what hypergumbo reads, writes and downloads, which commands run other code, and how its claims are checked.
 
@@ -341,7 +341,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for PR workflow (including fork-based wor
 - [docs/LINKERS.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/LINKERS.md) — Linkers catalogue (Protocol / Bridge / Framework / Infrastructure)
 - [docs/FRAMEWORKS.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/FRAMEWORKS.md) — Framework patterns
 - [docs/hypergumbo-spec.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/hypergumbo-spec.md) — Detailed specification
-- [docs/CITATIONS.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/CITATIONS.md) — Paper citations for embedding models
 - [docs/CACHE.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/CACHE.md) — Caching architecture
 - [docs/agent-supervisor.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/agent-supervisor.md) — Operator guide for `scripts/agent-supervisor` (the tmux-session watchdog for autonomous agents)
 - [SECURITY.md](https://github.com/iterabloom/hypergumbo/blob/dev/SECURITY.md) — Vulnerability reporting, and the audited I/O surface with its self-checked claims
