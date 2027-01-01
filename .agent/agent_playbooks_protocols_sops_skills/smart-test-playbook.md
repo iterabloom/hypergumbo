@@ -110,7 +110,7 @@ Every local run that reaches pytest ends its test phase with one line: its wall 
 
 Before the tests start, a selected run prints how long it will take: the seconds so far, its tests, and the steps around them (worker start-up, collection, wrap-up). A test counts for the mean of its stored runs, and a test never run for the mean of all stored tests. What each step cost is stored after every run in the lab notebook's `smart_test_costs.json`, by number of test files; a forecast reads the runs nearest in size. `scripts/lib/run_forecast.py` holds the rules.
 
-In a clone that names a runners' remote, a run goes there when what is still ahead of it (the tests and the steps around them; the type gate and the selection are over by then) would take 30 seconds or more here. `git config --local smart-test.remoteSeconds N` sets another limit for a clone, `--local` and `--remote` decide for one run. The time a run on the runners spends packing, waiting for claims and fetching results is stored in the same file (`packing`, `claims`, `results`).
+In a clone that names a runners' remote, a run goes there when what is still ahead of it (the tests and the steps around them; the type gate and the selection are over by then) would take 45 seconds or more here. `git config --local smart-test.remoteSeconds N` sets another limit for a clone, `--local` and `--remote` decide for one run. The time a run on the runners spends packing, waiting for claims and fetching results is stored in the same file (`packing`, `claims`, `results`).
 
 **The manifest is not one of the changed files it is computed from**, so the selection is the same before and after it was committed.
 

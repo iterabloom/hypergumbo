@@ -476,14 +476,14 @@ def test_the_number_of_shards_is_a_setting(lab: Lab, tmp_path: Path) -> None:
     assert client.run(runners=runners) == 0
     assert [len(shard) for shard in runners.jobs[0]["shards"]] == [2, 2]
     assert remote.Settings("r", "p").shards == 4, "four unless set"
-    assert remote.Settings("r", "p").threshold == 30.0
+    assert remote.Settings("r", "p").threshold == 45.0
 
 
-def test_a_clone_that_sets_no_threshold_gets_30_seconds(lab: Lab, tmp_path: Path) -> None:
+def test_a_clone_that_sets_no_threshold_gets_45_seconds(lab: Lab, tmp_path: Path) -> None:
     client = Client(lab, tmp_path, remoteSeconds=None)
     settings = remote.read_settings(client.repo, dict(os.environ))
-    assert settings is not None and settings.threshold == 30.0
-    assert "(default 30)" in str(remote.__doc__)
+    assert settings is not None and settings.threshold == 45.0
+    assert "(default 45)" in str(remote.__doc__)
 
 
 def test_the_tests_left_out_by_statement_are_left_out_there_too(client: Client) -> None:

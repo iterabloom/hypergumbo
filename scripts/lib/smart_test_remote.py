@@ -70,7 +70,7 @@ them.
                    remote runs at all
 ``remoteId``       this machine's pusher id there
 ``shards``         shards at most (default 4)
-``remoteSeconds``  go remote at this many estimated local seconds or more (default 30)
+``remoteSeconds``  go remote at this many estimated local seconds or more (default 45)
 ``claimWait``      seconds to wait for claims (default 60)
 ``resultWait``     seconds to wait for a claimed shard's result (default: 900, and four
                    times what the shard is estimated to take here)
@@ -142,7 +142,7 @@ class Settings:
     remote: str
     pusher: str
     shards: int = 4
-    threshold: float = 30.0
+    threshold: float = 45.0
     claim_wait: float = 60.0
     #: ``0``: from the estimate (see :meth:`Run.result_wait`).
     result_wait: float = 0.0
@@ -193,7 +193,7 @@ def read_settings(repo: Path, env: dict[str, str]) -> Settings | None:
         raise Unavailable("git config smart-test.remoteId (this machine's pusher id on "
                           "the runners' repository) is not set")
     return Settings(remote=remote, pusher=pusher, shards=max(1, int(number("shards", 4))),
-                    threshold=number("remoteSeconds", 30.0),
+                    threshold=number("remoteSeconds", 45.0),
                     claim_wait=number("claimWait", 60.0),
                     result_wait=number("resultWait", 0.0), poll=number("poll", 2.0))
 
