@@ -299,11 +299,14 @@ test_gate_pass() {
                 [ -z "$pidfile" ] || echo $$ > "$pidfile"
                 return 75
             fi
-            # It wakes four times per note period, at most every 60 s: a step change is seen
-            # soon, and the note's own bound (above) is what limits the "still waiting" lines.
+            # It wakes four times per note period, and every 10 s at the least: a step change is
+            # seen soon, and the note's own bound (above) is what limits the "still waiting"
+            # lines. The 10 s is also the longest a stopped run lingers: a signal that lands
+            # between bash's last look for one and its wait for the helper is acted on only
+            # when the helper ends.
             chunk=$((note / 4))
             [ "$chunk" -ge 1 ] || chunk=1
-            [ "$chunk" -le 60 ] || chunk=60
+            [ "$chunk" -le 10 ] || chunk=10
             [ "$left" -lt "$chunk" ] && chunk=$left
             # The helper that waits is started without fd 9 (smart-test's checkout lock) and
             # under WITH_PARENT: a waiting run killed or cut leaves no helper holding its

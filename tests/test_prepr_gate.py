@@ -366,6 +366,36 @@ def test_a_killed_waiting_run_leaves_its_checkout_free_for_the_next_run(bed, how
     assert second.wait(timeout=120) == 0, b.read("second.log")
 
 
+def _helper_waits(shell: int) -> list[float]:
+    """The ``-w`` of every ``flock`` that is a child of the process ``shell``."""
+    found = []
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            if int(stat.read_text().rsplit(")", 1)[1].split()[1]) != shell:
+                continue
+            argv = (stat.parent / "cmdline").read_text().split("\0")
+        except (OSError, ValueError, IndexError):
+            continue
+        if "flock" in argv and "-w" in argv:
+            found.append(float(argv[argv.index("-w") + 1]))
+    return found
+
+
+def test_a_waiting_run_never_sleeps_longer_than_a_stop_may_take(bed) -> None:
+    """bash can miss a stop signal that lands between its last look and its wait for the
+    helper (35 of 1,500 in a loop that sends one in the first milliseconds), and then ends
+    only when the helper does. So the helper's own bound is the longest a stopped run can
+    linger, and it must lie well under the 30 s the test above gives it."""
+    b = bed()
+    _held_by_a_pre_pr_run(b)
+    run = b.smart_test(b.wt, "tests/test_mark.py")
+    waits: list[float] = []
+    assert _until(lambda: waits.extend(_helper_waits(run.pid)) or waits), b.read("run.log")
+    assert max(waits) <= 10, waits
+    b.file("release").touch()
+    assert run.wait(timeout=120) == 0, b.read("run.log")
+
+
 @pytest.mark.parametrize("value", ["0", "-5", "1.5", "never", " 60"])
 def test_a_bound_takes_a_positive_whole_number_of_seconds_and_nothing_else(bed, value: str) -> None:
     b = bed()
