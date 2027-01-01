@@ -40,3 +40,10 @@
   clock: 4  # 13d1
   nonce: 13d1  # 13d1
   message: "Built, branch jgstern-agent/fix/worker-waits-for-room; goes to the worker next and then waits for the owner's approval.\nOne point differs from the item: waiting for scheduled runs already going would not have prevented the failure it was filed for (that merge began 05:19 UTC, the nightly 05:30). So the worker also begins no run within 25 minutes before a scheduled start, and wants 10 GB of memory available. A branch that waits stays queued, the reason is at refs/waiting/worker, and auto-pr shows it. Changes that run no tests do not wait.\nOn the log of that failure the new reading says 12 of 15 failed tests stopped for want of memory."  # 13d1
+- op: discuss  # 5e27
+  at: '2027-01-01T11:24:52Z'  # 5e27
+  by: agent  # 5e27
+  actor: jgstern_agent  # 5e27
+  clock: 5  # 5e27
+  nonce: '5e27'  # 5e27
+  message: "MERGED as f0ba78957 (the owner approved it) and INSTALLED 2027-01-01: the owner pulled on the worker's machine (scripts/homelab/hglab/room.py is among the files the pull created) and restarted the service; the restart printed no error.\n\nTests: 1,058 worker and auto-pr tests pass.\n\nNOT YET SHOWN, so this stays open: that the restarted worker takes a run, and the close condition itself, a merge run that waits for a scheduled pipeline. To be shown by a branch pushed shortly before the 21:00 UTC full suite: refs/waiting/worker should name it and say why, and it should be tested after the suite. The out-of-memory verdict has tests only; no run has failed that way since."  # 5e27

@@ -34,3 +34,18 @@
   clock: 3  # f3de
   nonce: f3de  # f3de
   message: "2027-01-01 (agent): a finding for the measurements. The typed self-map of this repository took 779 s on 2026-12-31 (install fix), 1797 s (HTTP PR) and 1421 s (cache key PR). The whole difference is the external Python indexer, a node process: 430, 1447 and 1072 s. Its peak was 10.4 GB of an 11.0 GB heap limit.\n\nThe HTTP change itself is not the cause: the same code surveyed with and without it took 207 s both ways (core and tracker sources, typed) and 21 s both ways (50 web-client test files, untyped).\n\nNOT ESTABLISHED: why. The likeliest is garbage collection near the heap limit; other load on the machine is not ruled out. Test: run the indexer with node's GC trace on, and with a higher limit, on an otherwise idle machine."  # f3de
+- op: update  # 650a
+  at: '2027-01-01T11:37:43Z'  # 650a
+  by: agent  # 650a
+  actor: jgstern_agent  # 650a
+  clock: 4  # 650a
+  nonce: 650a  # 650a
+  set:  # 650a
+    status: done  # 650a
+- op: discuss  # f6a7
+  at: '2027-01-01T11:37:43Z'  # f6a7
+  by: agent  # f6a7
+  actor: jgstern_agent  # f6a7
+  clock: 5  # f6a7
+  nonce: f6a7  # f6a7
+  message: "ANSWER (2027-01-01). Table: ~/hypergumbo_lab_notebook/memory_estimate_12312026/pooled_table.txt (pool.py makes it); the rule and every prediction written before its figure: rule.md there.\n\nS = MB of source in tracked files. P = MB in a type checker's language, .pyi counted with Python.\n- No type checker: peak MB = max(150 + 70*S, 1750 + 35*S). 22 surveys, 0.2 to 80 MB. None was above the rule. On the 8 set aside before fitting the rule is 17 to 29% above the peak; deno (34.5 MB) 42%, podman (79.9 MB) 124% above. GOOD ENOUGH TO REFUSE ON: yes.\n- With the installed checkers: max(that, 1000 + 260*P). 13 repositories and this one. Of the 5 set aside that were not pyright: 1% below the peak (mitmproxy) to 64% above (mobx). pyright: peak 6,289 MB, rule 4,559 with .pyi counted (2,820 as first written, which did not count them). GOOD ENOUGH TO REFUSE ON: no. File sizes do not say what scip-python will meet.\n- Mean is 27 to 89% of the peak, median 13 to 100%: no useful estimate of either from file sizes.\n\nA LIMIT INSTEAD OF A BETTER GUESS. node_memory.with_heap_limit gives a checker two thirds of the machine's TOTAL memory, whatever is free. Tried: sqlalchemy (unlimited run: peak 6,080 MB) with the heap held to 3,000 MB: scip-python stopped at 3,278 MB resident, the survey went on without it, exit 0 in 220 s, and a warning said why. So a limit taken from the free memory holds where the estimate is wrong.\n\nCORRECTION to the runs' names: --backend X does not turn the other installed backends off (the help says so; I had it wrong). The scip runs are 'every installed checker on', the default.\n\nNOT ASSERTED: scip-go (not installed), rust-analyzer and scip-java (they run the repository's code), other machines (the thread count follows the CPUs; 6 here), repositories over 80 MB."  # f6a7
