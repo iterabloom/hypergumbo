@@ -418,3 +418,42 @@ def test_the_sync_target_is_read_past_names_it_lacks_and_directories(
     _git(repo, "commit", "-q", "-am", "more")
     _git(repo, "update-ref", "refs/remotes/origin/trunk", "HEAD")
     assert journal._merged_ops(repo, names) == {**both, names[3]: "- b\n- c\n"}
+
+
+def test_no_answer_from_git_means_nothing_is_known_to_be_merged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("hypergumbo_tracker.sync.sync_target", lambda _root: ("origin", "trunk"))
+    assert journal._merged_ops(tmp_path, [".a.ops", ".b.ops"]) == {}
+
+
+def test_recover_leaves_out_what_the_sync_target_holds_and_restores_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo, ops_dir = _repo_with_ops(tmp_path)
+    monkeypatch.setattr("hypergumbo_tracker.sync.sync_target", lambda _root: ("origin", "trunk"))
+    here = ops_dir.relative_to(repo)
+    root = tmp_path / "journal"
+    kept = root / journal._repo_id(repo.resolve()) / here
+    kept.mkdir(parents=True)
+    for name in (".merged.ops", ".pending.ops"):
+        (ops_dir / name).write_text("- one\n")
+        (kept / name).write_text("- one\n- two\n")
+    (ops_dir / ".merged.ops").write_text("- one\n- two\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "the merge")
+    _git(repo, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+    (ops_dir / ".merged.ops").write_text("- one\n")      # as a branch cut before it has it
+    assert journal.recover(repo, root).restored == [(here / ".pending.ops").as_posix()]
+    assert (ops_dir / ".merged.ops").read_text() == "- one\n"
+    assert (ops_dir / ".pending.ops").read_text() == "- one\n- two\n"
+
+
+def test_an_op_that_landed_before_the_lock_was_had_is_not_written_twice(tmp_path: Path) -> None:
+    """recover finds an op missing, and a concurrent append writes it before recover
+    holds the file's lock: the file is left as it is, and nothing counts as restored."""
+    ops = tmp_path / ".a.ops"
+    ops.write_text("- one\n- two\n")
+    os.utime(ops, (1, 1))
+    assert journal._locked_union_restore(ops, "- two\n") is False
+    assert ops.read_text() == "- one\n- two\n" and ops.stat().st_mtime == 1
