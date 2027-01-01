@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import gc
+import weakref
 from collections.abc import Iterator
 
 import pytest
@@ -44,7 +45,9 @@ def test_anything_but_a_module_is_walked_afresh() -> None:
 def test_a_module_nothing_else_holds_is_let_go() -> None:
     tree = ast.parse(_SOURCE)
     ast_walk.walk_module(tree)
-    before = len(ast_walk._WALKS)
+    assert tree in ast_walk._WALKS
+    # Its own module, not a count: others may be let go by the same collection.
+    alive = weakref.ref(tree)
     del tree
     gc.collect()
-    assert len(ast_walk._WALKS) == before - 1
+    assert alive() is None
