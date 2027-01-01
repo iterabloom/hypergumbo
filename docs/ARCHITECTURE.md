@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **529** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 201 other core modules (11 of them analyzer infrastructure under `analyze/`), 35 CLI, 45 tracker
-- **87313** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22176, of which 12555 are functions, methods or classes
-- **359297** edges, test code included, by type:
-  - calls: 198497
-  - contains: 81194
-  - imports: 34652
-  - references: 22119
-  - instantiates: 16490
-  - module_attr_ref: 3618
-  - other: 2727
+- **532** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 202 other core modules (11 of them analyzer infrastructure under `analyze/`), 37 CLI, 45 tracker
+- **87434** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22233, of which 12589 are functions, methods or classes
+- **360003** edges, test code included, by type:
+  - calls: 198926
+  - contains: 81307
+  - imports: 34755
+  - references: 22144
+  - instantiates: 16516
+  - module_attr_ref: 3622
+  - other: 2733
 
 ## Package Architecture
 
@@ -675,6 +675,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.catalogues_doc`**: Render ``docs/CATALOGUES.md``: the one user-facing page about catal...
 - **`hypergumbo_core.cfg`**: Language-parameterized CFG builder using fringe-based recursive alg...
 - **`hypergumbo_core.change_reach`**: How a change to one function reaches other code, and which test cod...
+- **`hypergumbo_core.changed_files`**: What the files on disk say that a commit does not: which files, whi...
 - **`hypergumbo_core.check_id_construction`**: Static enforcement of ADR-0034's id-construction discipline (WI-vod...
 - **`hypergumbo_core.check_recorded_producer_input`**: Static enforcement of ADR-0057 §12: cross-backend tests use recorde...
 - **`hypergumbo_core.claims_coverage_guard`**: Per-PR guard for the self-claims COVERAGE question (INV-jojog).
@@ -1117,8 +1118,10 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.commands.explain`**: ``hypergumbo explain``: one symbol, its source, its callers and its...
 - **`hypergumbo_core.commands.extras`**: Installing and removing the optional parts: grammars, gitleaks, emb...
 - **`hypergumbo_core.commands.handler_slices`**: Handler slices: the per-route-handler forward slices a survey writes.
-- **`hypergumbo_core.commands.impact`**: ``hypergumbo impact``: which tests reach a symbol, and what it can ...
+- **`hypergumbo_core.commands.impact`**: ``hypergumbo impact``: which tests reach a symbol, or a change, and...
+- **`hypergumbo_core.commands.impact_change`**: The answer of ``hypergumbo impact`` with no symbol: what the change...
 - **`hypergumbo_core.commands.impact_model`**: The answer of ``hypergumbo impact``: which tests reach a symbol, an...
+- **`hypergumbo_core.commands.impact_text`**: The text of ``hypergumbo impact``, made from its JSON document alone.
 - **`hypergumbo_core.commands.io_boundaries`**: ``hypergumbo io-boundaries``: where a repository's code reaches the...
 - **`hypergumbo_core.commands.io_catalogs`**: Which I/O catalogues and overlays a run uses, and what it says abou...
 - **`hypergumbo_core.commands.jank`**: ``hypergumbo jank``: churn over the commit history, joined to a sur...
@@ -1189,8 +1192,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 903cbfd810f9
-  commit_count: 12568
+  commit: ab4828d53108
+  commit_count: 12572
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
