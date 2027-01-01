@@ -281,6 +281,20 @@ class TestTheHelpersDirectly:
         assert "packages/web/pyproject.toml" in names
         assert "packages/core/pyproject.toml" not in names
 
+    def test_a_root_manifest_is_held_back_from_the_collected_configuration(
+        self, tmp_path: Path,
+    ) -> None:
+        """Asked of the collector itself: through a sketch, only a run with the
+        embedding libraries gets here."""
+        from hypergumbo_core.sketch import _collect_config_content
+
+        _write(tmp_path / "pyproject.toml", '[project]\nname = "x"\n')
+        _write(tmp_path / "go.mod", "module x\n")
+
+        content, _ = _collect_config_content(tmp_path, {"pyproject.toml"})
+
+        assert [name for name, _text in content] == ["go.mod"]
+
     def test_preselected_content_never_prints_a_held_back_file(self, tmp_path: Path) -> None:
         from hypergumbo_core.sketch import _format_additional_files
 
