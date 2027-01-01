@@ -1,0 +1,20 @@
+- op: create  # c548
+  at: '2027-01-01T07:49:23Z'  # c548
+  by: agent  # c548
+  actor: jgstern_agent  # c548
+  clock: 1  # c548
+  nonce: c548  # c548
+  data:  # c548
+    kind: work_item  # c548
+    title: "htrac sync does not bring the base branch forward when one of the two op directories has no committed file"  # c548
+    status: todo_soft  # c548
+    priority: 3  # c548
+    parent:  # c548
+    tags:  # c548
+    - tracker  # c548
+    isbefore: []  # c548
+    duplicate_of: []  # c548
+    not_duplicate_of: []  # c548
+    pr_ref:  # c548
+    description: "CONDITION. After `htrac sync` merges, the checkout's base branch is not brought forward when one of the two op directories holds no committed file.\n\nSEEN 2027-01-01 in a test repository whose only items were in `.agent/tracker-workspace/.ops` (`.agent/tracker/.ops` absent). The sync's merge succeeded and it returned success, with two lines on stderr:\n  sync: checkout HEAD failed during cleanup: error: pathspec '.agent/tracker/.ops/' did not match any file(s) known to git\n  sync: ff-only merge failed during cleanup: error: Your local changes to the following files would be overwritten by merge: ...\nand the synced ops stayed as local changes on the base branch.\nRepro: in tests/test_sync_push_backend.py, class TestACheckoutAfterASync, delete `.agent/tracker/.ops/.WI-a.ops` in the `older` fixture and run the class.\n\nMECHANISM. do_sync's cleanup (sync.py) runs ONE `git checkout HEAD -- <both op directories>`. git refuses the whole command when one pathspec matches nothing it tracks, so the other directory's modified files are not reset either, and the fast-forward refuses to overwrite them.\n\nEXTENT. A repository with items in one tier only, on the first syncs of a new standalone repository for example. hypergumbo's own repository has files in both tiers and does not show it. NOT CHECKED: whether the next sync puts it right; whether other git calls over the same pair of paths have the same flaw.\n\nCLOSE WHEN: a sync from a repository with op files in one tier only leaves `git status` clean and the base branch at the merged commit (a test for each tier)."  # c548
+    fields: {}  # c548

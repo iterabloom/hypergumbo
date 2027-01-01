@@ -27,3 +27,10 @@
   clock: 2  # b087
   nonce: b087  # b087
   message: "First figure, 2026-12-31, this repository with scip-python on (scripts/typed-self-map, nothing beside it, 18.4 GB free at the start): PASS in 1,594 s; process tree peak 13,353 MB (node 10,536, python 2,816), median 8,529, mean 7,906; least available 3,806 MB. With the backend's process gone the Python side stayed at 4.1 GB or less in the minute samples. The script's start check asks for 13,000 MB, below this peak: with about 14 GB free (5.7 GB of files in RAM-backed /tmp) the same step was killed at 20:41Z the same day. Data and recorder: ~/hypergumbo_lab_notebook/memory_estimate_12312026/."  # b087
+- op: discuss  # f3de
+  at: '2027-01-01T08:30:03Z'  # f3de
+  by: agent  # f3de
+  actor: jgstern_agent  # f3de
+  clock: 3  # f3de
+  nonce: f3de  # f3de
+  message: "2027-01-01 (agent): a finding for the measurements. The typed self-map of this repository took 779 s on 2026-12-31 (install fix), 1797 s (HTTP PR) and 1421 s (cache key PR). The whole difference is the external Python indexer, a node process: 430, 1447 and 1072 s. Its peak was 10.4 GB of an 11.0 GB heap limit.\n\nThe HTTP change itself is not the cause: the same code surveyed with and without it took 207 s both ways (core and tracker sources, typed) and 21 s both ways (50 web-client test files, untyped).\n\nNOT ESTABLISHED: why. The likeliest is garbage collection near the heap limit; other load on the machine is not ruled out. Test: run the indexer with node's GC trace on, and with a higher limit, on an otherwise idle machine."  # f3de

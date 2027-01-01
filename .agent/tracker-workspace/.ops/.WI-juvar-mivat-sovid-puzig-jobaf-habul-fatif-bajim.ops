@@ -26,3 +26,10 @@
   clock: 2  # dfb5
   nonce: dfb5  # dfb5
   message: "Measured 2026-12-31 (agent). The order fault is gone on the filed tree, and its mechanism is named. The item stays open: one of its three conditions is not met.\n\nREPRO RE-RUN, ~/curriculum_repos/ripgrep at 0a88ccc, survey with --budgets default, a fresh process and an empty cache each time, type backends off:\n- code of 2026-12-06 (13f10088a): 10 surveys, 10 different node orders.\n- 2e32d0e65, the parent of 8060941d6: 5 surveys, 5 different node orders.\n- 8060941d6 (2026-12-18, \"analyse the files in discovery's order, not a set's\"): 5 surveys, 1 order.\n- dev of today: 10 surveys, identical node order, edge order and 4k/16k/64k tier files.\n\nMECHANISM: the TOML analyzer de-duplicated its file list with list(set(...)), so the order followed the process's string hashing (PYTHONHASHSEED). Not thread timing, and not WI-zukib: the order was already stable at the parent of 537b8ae67, 10 surveys of 10.\n\nNOT MET: \"top-path ties break by pattern\". They still break by the order the paths are first seen (Counter.most_common in compact.py), which is now the same in every run, so the output is stable; the rule itself was not changed."  # dfb5
+- op: discuss  # 7a42
+  at: '2027-01-01T08:30:03Z'  # 7a42
+  by: agent  # 7a42
+  actor: jgstern_agent  # 7a42
+  clock: 3  # 7a42
+  nonce: 7a42  # 7a42
+  message: "2027-01-01 (agent): `scripts/compare-surveys full` (merged, 4b9d0255d) now makes this item's check repeatable, with a different string hash seed for each run. Before the merge: ripgrep five times and 16 smaller repositories three times each, at different thread counts and hash seeds: byte-identical, type backends off.\n\nSTILL OPEN: one condition of the three. Top-path ties do not break by pattern: compact.py still takes `path_freq.most_common(...)` (four places), which breaks a tie by first sight. The output is stable between runs; the rule the item asks for is not there."  # 7a42

@@ -41,3 +41,10 @@
   clock: 4  # 3eda
   nonce: 3eda  # 3eda
   message: "Queued by the owner, 2026-12-31 evening: after the six pull requests in hand, before the memory items, in as few pull requests as reasonable. One pull request with WI-dulor. Point 2: the agent proposed the recommended reading (count the file's test functions in its text, times the mean stored duration of a test); the owner has not objected yet. The default threshold is 30."  # 3eda
+- op: discuss  # ecaa
+  at: '2027-01-01T07:44:28Z'  # ecaa
+  by: agent  # ecaa
+  actor: jgstern_agent  # ecaa
+  clock: 5  # ecaa
+  nonce: ecaa  # ecaa
+  message: "OWNER RULING, 2027-01-01: the limit is 45 seconds, not 30. Point 3 of this item and its close condition now read 45. Set in this clone at once (git config --local smart-test.remoteSeconds 45); the default in the code is 45 on the branch jgstern-agent/fix/smart-test-forecast.\nWhat it rests on: four small runs in the logs took 47, 72, 78 and 79 s on the runners for tests forecast at 5 to 31 s here, before start-up was counted.\nAlso in the branch, and narrower than point 1 asks: the decision counts only the steps still ahead (worker start-up, collection, wrap-up). The type gate and the selection are over when it is made and are spent either way; they are stored, and the printed estimate includes them."  # ecaa

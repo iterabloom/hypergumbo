@@ -82,3 +82,10 @@
   clock: 9  # 6d1e
   nonce: 6d1e  # 6d1e
   message: "Two fresh runs agree (2026-12-31, branch jgstern-agent/feat/survey-comparison, tip 31d906405, `scripts/compare-surveys full`). This is the first thing the incremental work needs: without it no reused result can be judged.\n\nripgrep 5 surveys; zustand, express, httpx, EventEmitter2, bubblewrap, logrus, jedis, mini-redis, rage, sharp, uvloop, glfw, python-dependency-injector, grype, commons-compress, minisign 3 each. Every run had an empty cache, its own string hash seed and a thread cap of 1, 4 or none (ripgrep also 2, and random seeds). All byte-identical with --reproducible.\n\nNOT MEASURED: large trees (hypergumbo itself, grpc), the optional type backends (all switched off), a plain survey's order on trees other than ripgrep."  # 6d1e
+- op: discuss  # 8181
+  at: '2027-01-01T08:30:02Z'  # 8181
+  by: agent  # 8181
+  actor: jgstern_agent  # 8181
+  clock: 10  # 8181
+  nonce: '8181'  # 8181
+  message: "2027-01-01 (agent): the judge this item asks for first is merged (4b9d0255d): `scripts/compare-surveys`, and `survey_comparison.py` in core. It compares two surveys of one tree by bytes, by graph, and by the files a reverse walk names; `full` surveys a tree several times with an empty cache, its own string hash seed and a thread cap for each run.\n\nMeasured with it before the merge: ripgrep five times and 16 smaller repositories (Python, JavaScript, TypeScript, Go, Java, Rust, C, C++) three times each: byte-identical.\n\nNOT ASSERTED: an incremental run equals a full one. There is no reuse, so nothing of that kind was compared. Large repositories, the bakeoff corpus and the type backends were not compared.\n\nSTILL OPEN HERE: applying arbitrary change-sets and comparing after each; the purity audit of each analyzer's pass 1; the cache itself. The item stays as it is."  # 8181
