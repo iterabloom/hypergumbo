@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **527** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 201 other core modules (11 of them analyzer infrastructure under `analyze/`), 35 CLI, 43 tracker
-- **87246** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22151, of which 12543 are functions, methods or classes
-- **358890** edges, test code included, by type:
-  - calls: 198246
-  - contains: 81140
-  - imports: 34595
-  - references: 22102
-  - instantiates: 16483
-  - module_attr_ref: 3608
-  - other: 2716
+- **528** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 201 other core modules (11 of them analyzer infrastructure under `analyze/`), 35 CLI, 44 tracker
+- **87312** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22175, of which 12555 are functions, methods or classes
+- **359290** edges, test code included, by type:
+  - calls: 198498
+  - contains: 81194
+  - imports: 34641
+  - references: 22122
+  - instantiates: 16490
+  - module_attr_ref: 3618
+  - other: 2727
 
 ## Package Architecture
 
@@ -1144,6 +1144,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_tracker.cli`**: CLI entry points for hypergumbo-tracker.
 - **`hypergumbo_tracker.clusters`**: Predicted clusters of tracker items: TF-IDF cosine, top-k neighbour...
 - **`hypergumbo_tracker.configure`**: Interactive CLI config editor for hypergumbo tracker.
+- **`hypergumbo_tracker.default_root`**: The tracker a person's ``htrac`` uses outside any checkout.
 - **`hypergumbo_tracker.embeddings`**: Tier 2 embedding-based near-duplicate detection for the hypergumbo ...
 - **`hypergumbo_tracker.field_keys`**: What may and may not be stored under a custom field key (INV-varil,...
 - **`hypergumbo_tracker.git_hooks`**: Git hook entry point: put back pending ops a git command dropped.
@@ -1187,8 +1188,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: a5b31627b38d
-  commit_count: 12542
+  commit: 0488af13cf28
+  commit_count: 12561
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
