@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **525** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 199 other core modules (11 of them analyzer infrastructure under `analyze/`), 35 CLI, 43 tracker
-- **87189** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22121, of which 12523 are functions, methods or classes
-- **358677** edges, test code included, by type:
-  - calls: 198134
-  - contains: 81089
-  - imports: 34571
-  - references: 22085
-  - instantiates: 16476
-  - module_attr_ref: 3607
-  - other: 2715
+- **527** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 201 other core modules (11 of them analyzer infrastructure under `analyze/`), 35 CLI, 43 tracker
+- **87246** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22151, of which 12543 are functions, methods or classes
+- **358890** edges, test code included, by type:
+  - calls: 198246
+  - contains: 81140
+  - imports: 34595
+  - references: 22102
+  - instantiates: 16483
+  - module_attr_ref: 3608
+  - other: 2716
 
 ## Package Architecture
 
@@ -523,6 +523,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `ci-step-gate` | Let a memory-hungry CI step run beside the others where the machine has |
 | `citation_gate_tests.py` | Tests reachable from a changed file by a STRING literal, for smart-test. |
 | `compare-survey-fingerprints.py` | Diff ``Symbol.fingerprint`` across two surveys of the same tree. |
+| `compare-surveys` | Whether two surveys of one tree agree: byte for byte, edge for edge, and in the files they name. |
 | `concept-audit-record` | Record the completion of a Fundamental Concept Audit. |
 | `coverage-select` | CLI for coverage-directed test selection. |
 | `coverage_only_deps.py` | Coverage-only test-dependency augmentation for ``scripts/smart-test`` (WI-zaziz). |
@@ -759,6 +760,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.paths`**: Centralized path handling utilities for hypergumbo.
 - **`hypergumbo_core.pipe_console`**: A rich ``Console`` whose broken pipe is a ``BrokenPipeError``, not ...
 - **`hypergumbo_core.plugin_commands`**: Commands that optional packages add to ``hypergumbo``, found by ent...
+- **`hypergumbo_core.pool_threads`**: How many threads the analyzer pool and a linker priority group get.
 - **`hypergumbo_core.producer_coherence`**: Producer-side axis-coherence linter for Edge / Symbol constructors.
 - **`hypergumbo_core.profile`**: Repo profile detection - language and framework heuristics.
 - **`hypergumbo_core.prose_only`**: Prose-only changes: which tests a comment or docstring edit can aff...
@@ -817,6 +819,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.statement_narrow`**: Which tests of a local run the by-statement selector leaves out.
 - **`hypergumbo_core.statement_select`**: The by-statement test selector: the tests that ran a changed statem...
 - **`hypergumbo_core.supply_chain`**: Supply chain classification for code analysis.
+- **`hypergumbo_core.survey_comparison`**: Telling two surveys of one tree apart: whether they agree, and at w...
 - **`hypergumbo_core.survey_io`**: Consumer-side helper for reading hypergumbo survey maps (WI-mokim).
 - **`hypergumbo_core.symbol_indexes`**: Multi-value Symbol-name indexes for analyzers and linkers (WI-sofaf).
 - **`hypergumbo_core.symbol_kinds`**: Canonical registry of Symbol.kind values in hypergumbo's behavior map.
@@ -1184,8 +1187,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: c4e723b325aa
-  commit_count: 12537
+  commit: a5b31627b38d
+  commit_count: 12542
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
