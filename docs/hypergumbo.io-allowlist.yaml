@@ -2056,6 +2056,12 @@ modules:
       zone: in_process
       purpose: clear the umask around os.open so a recreated worktree .ops file keeps mode 0664 for
         two-user sharing, then restore it
+    - function: _merged_ops.ask
+      primitive: subprocess.run
+      family: process
+      count: 1
+      target: git cat-file --batch
+      purpose: read which journalled ops the sync target already holds
     - function: _pid_is_alive
       primitive: os.kill
       family: process
