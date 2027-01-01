@@ -935,6 +935,13 @@ class TestFindReadmePath:
         (tmp_path / "README.md").write_text("# Hello")
         assert _find_readme_path(tmp_path) == tmp_path / "README.md"
 
+    def test_prefers_the_readme_without_a_qualifier(self, tmp_path: Path) -> None:
+        """README.cygwin.md is about one platform, README.ja about one language."""
+        from hypergumbo_core.sketch import _find_readme_path
+        for name in ("README.cygwin.md", "README.ja", "README.rst"):
+            (tmp_path / name).write_text("x")
+        assert _find_readme_path(tmp_path) == tmp_path / "README.rst"
+
     def test_finds_lowercase_readme(self, tmp_path: Path) -> None:
         """Finds lowercase readme.md."""
         from hypergumbo_core.sketch import _find_readme_path

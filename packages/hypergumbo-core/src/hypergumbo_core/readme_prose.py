@@ -38,6 +38,17 @@ over a fenced code block (``Output:``, ``Usage:``, ``Install with:``). It is
 about the block, not the project, and is blanked too. A sentence that ends
 with a colon inside a longer paragraph, or over a list, is prose and stays.
 
+Choosing the paragraph without the scorer
+------------------------------------------
+:func:`find_description` takes the first paragraph under the title. A later one
+takes its place when the first does not say what the project is and the later
+one does: it opens with the project's name and "is", "provides" or the like
+("tmux is a terminal multiplexer", after "Welcome to tmux!"), or it stands under
+a heading such as "Description", "Overview" or "What is X?" and opens with an
+article ("A flexible DNS proxy"). Only the introduction, which ends at the first
+heading about something else, and the text under such headings, or under one that
+opens with the project's name, are looked at.
+
 Not covered: Org-mode ``#+begin_quote`` and ``#+begin_note`` blocks, and
 plain-text READMEs, which have no callout syntax to recognise.
 
@@ -157,9 +168,117 @@ def description_lines(lines: Sequence[str]) -> list[str]:
     return out
 
 
+_HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*$")
+_BADGE = re.compile(
+    r"!?\[(?:!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])|[^\]]*)\](?:\([^)]*\)|\[[^\]]*\])")
+_TAG = re.compile(r"<(?!https?://)[^>]*>")
+_ABOUT = re.compile(
+    r"^\W*(?:about|description|overview|introduction|summary|welcome|what(?:'s| is| are)\b.*)\W*$",
+    re.IGNORECASE)
+_ARTICLE = re.compile(r"^(?:an?|the)\s+\w", re.IGNORECASE)
+#: What follows the project's name in a sentence that says what it is.
+_SAYS = (r"\W+(?:\([^)]*\)\W*)?(?:is|are|provides|helps|makes|lets|allows|implements|enables"
+         r"|turns|gives|offers)\b")
+_SENTENCE_END = (".", "!", "?", ":")
+
+
+def _only_markup(text: str) -> bool:
+    """Whether a line shows nothing but images, badges, links or tags."""
+    return bool(text) and not re.search(r"\w", _BADGE.sub("", _TAG.sub("", text)))
+
+
+def _paragraph(lines: Sequence[str], start: int) -> tuple[str, int]:
+    """The next running text at or after ``start``, and the index of the line
+    that ends it: a blank one, a heading, an underline or a code fence."""
+    words: list[str] = []
+    in_comment = False
+    for at in range(start, len(lines)):
+        text = lines[at].strip()
+        if in_comment or text.startswith("<!--"):
+            in_comment = "-->" not in text
+        elif (_HEADING.match(text) or re.match(r"^[=\-~^]+$", text) or _FENCE.match(text)
+                or (not text and words)):
+            return " ".join(words), at
+        elif text.startswith("<"):
+            # A tagline set in HTML is read, a row of linked words is not.
+            shown = _TAG.sub("", text).split()
+            words += shown if len(shown) > 3 else []
+        elif (not _only_markup(text) or (words and not text.startswith(("!", "[!")))) \
+                and not _LINK_DEFINITION.match(text):
+            words += text.split()
+    return " ".join(words), len(lines)
+
+
+def _title(lines: Sequence[str]) -> tuple[int, str]:
+    """Where the text under the title begins, and the title. Running text
+    before any title means there is none: a ``# comment`` in an example
+    further down is not taken for it."""
+    text, end = _paragraph(lines, 0)
+    stop = lines[end].strip() if end < len(lines) else ""
+    heading = _HEADING.match(stop)
+    if heading and not text:
+        return end + 1, heading.group(1)
+    if text and re.match(r"^[=\-~^]+$", stop):
+        return end + 1, text
+    return 0, ""
+
+
+def _completed(text: str, lines: Sequence[str], at: int) -> str:
+    """``text``, and when it ends in mid-sentence the rest of that sentence
+    from the paragraph below. Markup after the punctuation ("fun to use!**")
+    does not make a sentence incomplete."""
+    if text.rstrip().rstrip("*_`\"')").endswith(_SENTENCE_END):
+        return text
+    while at < len(lines) and not lines[at].strip():
+        at += 1
+    following = re.sub(r"<[^>]+>", "", " ".join(
+        line.strip() for line in lines[at:_paragraph_end(lines, at)]))
+    if following.startswith(("#", "!", "[", "<", "-")):
+        return text
+    for word in following.split():
+        text += " " + word
+        if word.endswith(_SENTENCE_END):
+            break
+    return text
+
+
+def find_description(content: str, name: str = "") -> str | None:
+    """What the README ``content`` of the project ``name`` says it is, or None.
+    The rule is in the module docstring, "Choosing the paragraph"."""
+    lines = description_lines(content.split("\n"))
+    at, title = _title(lines)
+    short, _colon, subtitle = title.partition(":")
+    names = {re.escape(n) for n in (name, plain_inline(short)) if n}
+    any_name = rf"^\W*(?:the\s+)?(?:{'|'.join(names) or '(?!)'})"
+    named = re.compile(any_name + r"(?:\W|$)", re.IGNORECASE)
+    says = re.compile(any_name + _SAYS, re.IGNORECASE)
+    first = None
+    under_about, looked_at = False, True
+    while at < len(lines):
+        text, end = _paragraph(lines, at)
+        if text and looked_at:
+            shown = plain_inline(text)
+            if says.match(shown) or (under_about and _ARTICLE.match(shown)):
+                return _completed(text, lines, end)
+            if first is None:
+                first = _completed(text, lines, end)
+                if _ARTICLE.match(shown):
+                    return first
+        heading = _HEADING.match(lines[end].strip()) if end < len(lines) else None
+        if heading:
+            under_about = bool(_ABOUT.match(heading.group(1)))
+            looked_at = under_about or bool(named.match(heading.group(1)))
+        elif end < len(lines) and _FENCE.match(lines[end].strip()):
+            end = next((n for n in range(end + 1, len(lines))
+                        if _FENCE.match(lines[n].strip())), len(lines))
+        at = end + 1
+    return first or (subtitle.strip() if len(subtitle.strip()) > 10 else None)
+
+
 _IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _REFERENCE_LINK = re.compile(r"\[([^\]]+)\]\[[^\]]*\]")
+_RST_LINK = re.compile(r"`([^`<]+?)\s*<[^`>]*>`__?")
 _STRONG = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")
 _STAR_EMPHASIS = re.compile(r"(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])")
 _UNDERSCORE_EMPHASIS = re.compile(r"(?<!\w)_(?=[^\s_])(.+?)(?<=[^\s_])_(?!\w)")
@@ -176,6 +295,7 @@ def plain_inline(text: str) -> str:
     text = _IMAGE.sub("", text)
     text = _LINK.sub(r"\1", text)
     text = _REFERENCE_LINK.sub(r"\1", text)
+    text = _RST_LINK.sub(r"\1", text)
     text = _STRONG.sub(r"\2", text)
     text = _STAR_EMPHASIS.sub(r"\1", text)
     text = _UNDERSCORE_EMPHASIS.sub(r"\1", text)

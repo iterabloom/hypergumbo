@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from hypergumbo_core import sketch, sketch_embeddings
-from hypergumbo_core.readme_prose import description_lines, plain_inline
+from hypergumbo_core.readme_prose import description_lines, find_description, plain_inline
 
 DESCRIPTION = "Widget is a tool that turns source code into maps."
 
@@ -193,3 +193,51 @@ def test_this_repositorys_readme_gives_one_description_on_both_paths() -> None:
     candidates = _candidates(readme.read_text())
     assert heuristic in candidates
     assert "Requires Python" not in candidates
+
+
+# ---- find_description: which paragraph says what the project is
+
+
+@pytest.mark.parametrize(("readme", "said"), [
+    # The first paragraph stands when nothing later is clearer.
+    ("# X\n\nFast, minimalist web framework.\n\n## Install\n\nX is a thing.\n",
+     "Fast, minimalist web framework."),
+    # The project by its name, later in the introduction.
+    ("Welcome to x!\n\nx is a terminal multiplexer.\n", "x is a terminal multiplexer."),
+    # Under a heading about the project; the next heading is not.
+    ("# ![x](logo.png)\n\n[![b](b.svg)](b)\n\n## Overview\n\nA flexible proxy.\n", "A flexible proxy."),
+    ("X\n=\n\nLatest stable version is 2.\n\n# Description\n\nA driver for Y.\n", "A driver for Y."),
+    ("# X\n\nOur mission is speed.\n\n## What is X?\n\nX is a virtual machine.\n",
+     "X is a virtual machine."),
+    ("# X\n\nOur mission is speed.\n\n## Usage\n\nX is run like this.\n", "Our mission is speed."),
+    # A heading that opens with the project's name.
+    ("<h1>\n  <img src='a'>\n</h1>\n\n## X: fast frames\n\nX is a query engine.\n",
+     "X is a query engine."),
+    # A comment in an example is no title.
+    ("X is a process manager.\n\n```bash\n# Start it\n$ x start\n```\n", "X is a process manager."),
+    ("# X\n\n```\n# A comment\n```\n\nRuns things.\n", "Runs things."),
+    ("# X\n\n```\nnever closed\n", None),
+    # A tagline in HTML is read; a row of linked words, a comment and a badge are not.
+    ("<p><b>The small and quick one.</b></p>\n\n## Use\n", "The small and quick one."),
+    ("<p>\n  <a href='d'>Docs</a>\n  |\n</p>\n<!-- a\ncomment -->\n[![b][b]][u]\n[b]: u\n\nRuns things.\n",
+     "Runs things."),
+    # A link on a line of its own inside a paragraph belongs to it.
+    ("# X\n\nBuilt on\n[the y library](https://y.io)\nand nothing else.\n",
+     "Built on [the y library](https://y.io) and nothing else."),
+    # The subtitle is what is left when there is no text.
+    ("# X: Automated initialization in Go\n\n## Use\n", "Automated initialization in Go"),
+    ("# X: short\n", None), ("", None),
+])
+def test_find_description(readme: str, said: str | None) -> None:
+    assert find_description(readme, "x") == said
+
+
+def test_an_unfinished_sentence_is_finished_from_the_paragraph_below() -> None:
+    text = "# X\n\nA framework for shared data\n\nIt exposes its\ndata as types. More.\n"
+    assert find_description(text) == "A framework for shared data It exposes its data as types."
+    assert find_description("# X\n\nA framework\n\n- a list\n") == "A framework"
+
+
+def test_a_link_in_rst_is_shown_by_its_text() -> None:
+    assert plain_inline("a wrapper around `HDF5 <https://h.org>`_, and `b`") == (
+        "a wrapper around HDF5, and `b`")

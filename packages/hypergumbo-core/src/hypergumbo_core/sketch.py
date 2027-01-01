@@ -200,7 +200,8 @@ from .agent_instructions import (
 from . import run_status
 from .ir import Symbol, Edge, is_external_boundary
 from .paths import is_test_node, names_no_source_file
-from .readme_prose import description_lines, plain_inline
+from . import manifest_facts
+from .readme_prose import find_description, plain_inline
 from .entrypoints import (
     detect_entrypoints, Entrypoint, EntrypointKind, take_dealing_ties,
 )
@@ -930,6 +931,7 @@ def _extract_config_heuristic(
 
             if info:
                 result.append(f"{prefix}package.json: {'; '.join(info)}")
+                result += [] if prefix else manifest_facts.package_json(data)
         except (json.JSONDecodeError, OSError):
             pass
         return result
@@ -963,6 +965,7 @@ def _extract_config_heuristic(
 
             if extracted:
                 result.append(f"{prefix}go.mod: {'; '.join(extracted)}")
+                result += [] if prefix else manifest_facts.go_mod(content)
         except OSError:  # pragma: no cover
             pass  # pragma: no cover
         return result
@@ -1019,8 +1022,9 @@ def _extract_config_heuristic(
                      else _manifest_value(raw))
             if shown is not None:
                 extracted.append(f"{field}: {shown}")
-        if extracted:
-            result.append(f"{prefix}Cargo.toml: {'; '.join(extracted)}")
+        facts = [] if prefix else manifest_facts.cargo(data or {})
+        if extracted or facts:
+            result += [f"{prefix}Cargo.toml: {'; '.join(extracted)}".rstrip(), *facts]
         return result
 
     def _extract_pyproject_toml(path: Path, prefix: str) -> list[str]:
@@ -1051,6 +1055,7 @@ def _extract_config_heuristic(
                 extracted.append(f"{field}: {shown}")
         if extracted:
             result.append(f"{prefix}pyproject.toml: {'; '.join(extracted)}")
+            result += [] if prefix else manifest_facts.pyproject(data or {})
         return result
 
     def _extract_mix_exs(path: Path, prefix: str) -> list[str]:
@@ -1171,6 +1176,14 @@ def _extract_config_heuristic(
             prefix = f"{subdir}/" if subdir else ""
             lines.extend(extractor(config_path, prefix))
             seen_manifest_paths.add(config_path.resolve())
+
+    for build_file in ("CMakeLists.txt", "configure.ac", "meson.build", "Makefile"):
+        path = repo_root / build_file
+        if (path.is_file() and _described(path, repo_root)
+                and not _held_back(path, repo_root, held_back)):
+            content = path.read_text(encoding="utf-8", errors="replace")
+            lines.extend(manifest_facts.makefile(content) if build_file == "Makefile"
+                         else manifest_facts.native(build_file, content))
 
     # Monorepo discovery: scan depth 1-2 for the same manifest kinds under
     # arbitrary sub-package dirs (packages/core/pyproject.toml,
@@ -3845,7 +3858,7 @@ def _find_readme_path(repo_root: Path) -> Optional[Path]:
         return None
 
     # Sort by extension priority, then by name (prefer README over Readme)
-    def sort_key(path: Path) -> tuple[int, str]:
+    def sort_key(path: Path) -> tuple[bool, int, str]:
         ext = path.suffix.lower()
         try:
             ext_rank = extension_priority.index(ext)
@@ -3853,7 +3866,9 @@ def _find_readme_path(repo_root: Path) -> Optional[Path]:
             ext_rank = len(extension_priority)  # Unknown extension goes last
         # Prefer all-caps README over mixed case
         name_rank = path.name  # Alphabetically, README < Readme < readme
-        return (ext_rank, name_rank)
+        # README.md before README.cygwin.md and README.ja.md, which are about
+        # one platform or in one other language.
+        return ("." in path.stem, ext_rank, name_rank)
 
     candidates.sort(key=sort_key)
     return candidates[0]
@@ -3862,124 +3877,12 @@ def _find_readme_path(repo_root: Path) -> Optional[Path]:
 def _extract_readme_description_heuristic(
     readme_path: Path, max_chars: int = 200
 ) -> Optional[str]:
-    """Extract description from README using heuristic parsing.
-
-    Finds the first descriptive paragraph after the title, skipping
-    badges, images, and HTML content.
-
-    Args:
-        readme_path: Path to the README file.
-        max_chars: Maximum characters to extract.
-
-    Returns:
-        Extracted description string, or None if extraction fails.
-    """
-    import re
-
+    """The README's own description by the plain rules (``readme_prose``)."""
     try:
         content = readme_path.read_text(encoding="utf-8", errors="replace")
     except OSError:  # pragma: no cover
         return None
-
-    # Find the markdown title and extract description. Callouts are blanked
-    # and a leading blockquote unquoted first, by the one rule both
-    # extractors share (readme_prose).
-    lines = description_lines(content.split("\n"))
-    start_idx = 0
-    title_subtitle = None
-
-    # Find the first markdown H1 title (# ...)
-    for i, line in enumerate(lines):
-        if line.startswith("# "):
-            # Check if title has a subtitle (e.g., "# Project: Description here")
-            title_text = line[2:].strip()
-            if ":" in title_text:
-                parts = title_text.split(":", 1)
-                if len(parts[1].strip()) > 10:  # Meaningful subtitle
-                    title_subtitle = parts[1].strip()
-            start_idx = i + 1
-            break
-        # Skip lines before title that are badges/images/comments
-        stripped = line.strip()
-        if stripped.startswith("![") or stripped.startswith("<!--"):
-            continue
-        if stripped.startswith("<"):
-            continue
-        # If we hit a non-skip line before finding title, treat as RST format
-        if stripped and not stripped.startswith("#"):
-            # RST title: text followed by === or --- underline
-            if i + 1 < len(lines) and re.match(r"^[=\-~^]+$", lines[i + 1].strip()):
-                start_idx = i + 2
-                break
-
-    # Skip any empty lines after title
-    while start_idx < len(lines) and not lines[start_idx].strip():
-        start_idx += 1
-
-    # Find the first non-empty paragraph (stop at next header or empty line)
-    # Skip common non-description content: badges, images, HTML comments
-    paragraph_lines: list[str] = []
-    stopped_at = len(lines)  # index of the line the loop stops on
-    for idx, line in enumerate(lines[start_idx:], start_idx):
-        stripped = line.strip()
-        # Stop at headers (markdown ## or RST underlines), and at an empty
-        # line that ends the paragraph
-        if (line.startswith("#") or re.match(r"^[=\-~^]+$", stripped)
-                or (not stripped and paragraph_lines)):
-            stopped_at = idx
-            break
-        # Skip markdown images and badges
-        if stripped.startswith("![") or stripped.startswith("[!["):
-            continue
-        # Skip HTML comments
-        if stripped.startswith("<!--"):
-            continue
-        # Skip HTML tags (picture, source, img, etc.)
-        if stripped.startswith("<") and not stripped.startswith("<http"):
-            continue
-        # Skip lines that are just links (often badge URLs)
-        if re.match(r"^\[.*\]\(https?://.*\)$", stripped):
-            continue
-        if stripped:
-            paragraph_lines.append(stripped)
-
-    if not paragraph_lines:
-        # Fall back to title subtitle if available
-        if title_subtitle:
-            return title_subtitle
-        return None
-
-    result = " ".join(paragraph_lines)
-
-    # If the sentence seems incomplete (no period at end) and we stopped at an
-    # empty line, check if the next non-empty line continues the sentence.
-    # This helps complete sentences that span paragraph breaks. Closing
-    # markup after the punctuation ("fun to use!**") does not make a sentence
-    # incomplete.
-    if not result.rstrip().rstrip("*_`\"')").endswith((".", "!", "?", ":")):
-        # Continue from the line the loop stopped on, not from the start
-        # index plus the number of lines kept: when a badge or image line
-        # was skipped on the way, that count points back INTO the paragraph
-        # and appends its last line a second time.
-        next_line_idx = stopped_at
-        while next_line_idx < len(lines) and not lines[next_line_idx].strip():
-            next_line_idx += 1
-
-        if next_line_idx < len(lines):
-            next_line = lines[next_line_idx].strip()
-            # Strip HTML tags from the line
-            next_line = re.sub(r"<[^>]+>", "", next_line)
-            # Only continue if it's a regular text line (not a header/image/
-            # etc); a callout is already blank (readme_prose).
-            if next_line and not next_line.startswith(("#", "!", "[", "<", "-")):
-                # Append words until we hit a period or end of line
-                words = next_line.split()
-                for word in words:
-                    result += " " + word
-                    if word.rstrip().endswith((".", "!", "?", ":")):
-                        break
-
-    return result
+    return find_description(content, readme_path.resolve().parent.name)
 
 
 def _truncate_description(description: str, max_chars: int) -> str:

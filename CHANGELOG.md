@@ -24,6 +24,7 @@ Rust and Go method calls reach the right function more often, more built-in type
 - **An MQTT publish is linked to the handler of each matching subscription**, across Python, JavaScript/TypeScript and C++ firmware.
 - **`hypergumbo impact SYMBOL` says what a change to a function can reach**: the tests with a path to it, each path line by line, the callers no test was found for, and the files, network and processes it may touch. Nothing is run, and what the survey could not resolve is said beside the answer.
 - **`hypergumbo impact` with no symbol answers for your change**: what you have not committed, or a whole branch with `--since main`.
+- **The sketch's Configuration section says how to build and test the project**: language version, direct dependencies, build and test commands.
 - **Reading the host's locale is a finding in JavaScript.** Constructing an `Intl` formatter (`new Intl.NumberFormat()`) or calling `Intl.DateTimeFormat()` is a `host_info_read`.
 - **A JavaScript construction through a global is in the map** (`new window.WebSocket(url)`). It was missing.
 - **51 more JavaScript names are read in full**, among them `URL`, `AbortController`, `Event`, `Storage` and `TextDecoder`: a call on one no longer withholds `verify-claims`' all-clear, and one on a value typed `Storage` is reported as a browser-storage read or write. The [survey](docs/surveys/javascript-builtin-and-dom-type-io-verdicts.md) lists the 32 still withheld, and why.
@@ -32,6 +33,7 @@ Rust and Go method calls reach the right function more often, more built-in type
 ### Fixed
 
 - **`pip install hypergumbo` needs no C compiler, and works on Linux ARM, Alpine and Intel Macs.** Three grammar packages had no wheel there.
+- **The sketch's opening description finds the right paragraph more often**, without the optional language model.
 - **A route with a converter is matched** (`/orders/<int:id>` in Flask and Django, `/orders/{id:int}` in Starlette). A client call to one had no edge.
 - **A JavaScript `fetch` is linked by the method its options state.** ``fetch(`/items/${id}`, {method: 'POST'})`` was linked to the GET handler. A method held in a variable is no longer assumed to be GET.
 - **A TypeScript call with type arguments after `await` or another operator is in the map** (`await api.get<Order>(url)`). It was read as no call.
