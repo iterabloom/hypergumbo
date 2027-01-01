@@ -54,12 +54,10 @@
 # the runners (none configured, a small package, no claim) has it run here as ever. Only
 # one package at a time is sent, so only under --serial or for a single package.
 #
-# A runner has no embedding libraries. Where this machine has them, the lines that need
-# them are missing from a runner's data. A package short of 100% ONLY under the
-# configuration that counts those lines has its test files that name the libraries (or the
-# code behind them) run here too, and is judged on both together. Still short: the whole
-# package runs here, and that run is the verdict, so a test file that rule misses costs
-# time and never a wrong answer. Lines missing under both configurations are a gap.
+# What a runner skips (it has no embedding libraries, and another Python) is run here by
+# smart_test_remote, so the lines those tests cover are in the merged data. Where that is
+# still short of 100% only under the configuration that counts the embedding code, the
+# whole package is run here and that run is the verdict.
 
 set -euo pipefail
 
@@ -206,14 +204,11 @@ covered_in_full() {
         --show-missing --skip-covered --fail-under=100 >> "$2" 2>&1
 }
 
-#: What a test file that needs the embedding libraries names.
-EMBEDDING_TESTS='sentence_transformers|onnxruntime|sketch_embeddings|ConfigExtractionMode|_check_embedding_duplicates'
-
 # The package's tests on the runners (see the header): 0 passed at 100%, 1 failed, 90 "run it
 # here", nothing decided. $test_dir, $src_dir and $cov_file are run_package's.
 run_package_on_runners() {
-    local pkg="$1" log="$RUN_DIR/$1.log" files="$RUN_DIR/$1.files" rc=0 named
-    local merged="$RUN_DIR/$1.runners.coverage" here="$RUN_DIR/$1.embeddings.coverage"
+    local pkg="$1" log="$RUN_DIR/$1.log" files="$RUN_DIR/$1.files" rc=0
+    local merged="$RUN_DIR/$1.runners.coverage"
     [[ "$LOCAL" != true && "$MODE" == serial && -z "${CI:-}" ]] || return 90
     [[ -x scripts/smart-test-remote ]] || return 90
     [[ -n "$(git config --local --get smart-test.remote 2>/dev/null)" ]] || return 90
@@ -234,17 +229,7 @@ run_package_on_runners() {
     fi
     covered_in_full "$merged" "$log" .coveragerc.no-embeddings || return 1
     covered_in_full "$merged" "$RUN_DIR/$pkg.with-embeddings.log" && return 0
-    named=$(xargs grep -lE "$EMBEDDING_TESTS" < "$files" | tr '\n' ' ')
-    echo "[$pkg] the runners have no embedding libraries: running its $(wc -w <<< "$named") test file(s) that name them here"
-    if [[ -n "$named" ]] \
-        && SMART_TEST_ACTIVE=1 COVERAGE_FILE="$here" ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} \
-            pytest $named -n auto --cov="$src_dir" --cov-report= -q --tb=no >> "$log" 2>&1 \
-        && coverage combine --keep --data-file="$cov_file" "$merged" "$here" >> "$log" 2>&1 \
-        && covered_in_full "$cov_file" "$log"; then
-        return 0
-    fi
-    echo "[$pkg] that did not settle it: running the whole package here"
-    rm -f "$cov_file"
+    echo "[$pkg] embedding code is not covered by what ran there and here: running the whole package here"
     return 90
 }
 

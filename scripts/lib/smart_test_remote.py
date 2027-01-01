@@ -30,7 +30,13 @@ WHAT IS RUN HERE INSTEAD, each said in one line with its reason:
   The job is withdrawn first, so no runner claims it a moment later, and the claims
   are read again after that: a claim that landed in between is honoured;
 * ONE SHARD, when its runner reports a machine failure, answers for another commit,
-  or stops answering.
+  or stops answering;
+* WHAT A RUNNER SKIPPED, in one more run after the shards. A runner has another Python,
+  runs as root and lacks the optional libraries, so it skips tests that run here, and a
+  skip is green: without this, sending a run away would drop them without a word. The
+  test functions are named as the report names them (every parameter of one that was
+  skipped for some), and a module skipped whole is run whole. Under ``--remote``, which
+  runs nothing here, their number is said instead.
 
 A test FAILURE on a runner is a failure. It is reported and never rerun.
 
@@ -350,6 +356,39 @@ def is_coverage_data(path: Path) -> bool:
         return False
 
 
+def skipped_tests(report: Path, repo: Path) -> list[str]:
+    """What ``report`` says was skipped, as names pytest takes: ``file::Class::function``,
+    or the file when the whole module was. A test expected to fail is no skip."""
+    names = []
+    for case in ET.parse(report).getroot().iter("testcase"):  # noqa: S314 -- our runners'
+        skip = case.find("skipped")
+        if skip is None or skip.get("type") == "pytest.xfail":
+            continue
+        # xdist's loadgroup writes ``name@group``; a parameter is ``name[...]``.
+        where, name = case.get("classname", ""), case.get("name", "")
+        parts = (where or name).split(".")
+        for end in range(len(parts), 0, -1):
+            path = "/".join(parts[:end]) + ".py"
+            if (repo / path).is_file():
+                function = re.split(r"[\[@]", name, maxsplit=1)[0]
+                names.append("::".join([path, *parts[end:], function]) if where else path)
+                break
+    return list(dict.fromkeys(names))
+
+
+def without_skips(report: Path) -> None:
+    """Take the skipped tests out of ``report``: they are in the report of the run here."""
+    tree = ET.parse(report)  # noqa: S314 -- our runners' report
+    for suite in tree.getroot().iter("testsuite"):
+        for case in suite.findall("testcase"):
+            skip = case.find("skipped")
+            if skip is not None and skip.get("type") != "pytest.xfail":
+                suite.remove(case)
+                for key in ("tests", "skipped"):
+                    suite.set(key, str(max(0, int(suite.get(key, 0) or 0) - 1)))
+    tree.write(report, encoding="utf-8", xml_declaration=True)
+
+
 def merge_junit(reports: list[Path], target: Path) -> dict[str, int]:
     """One report holding every suite of ``reports``; the totals."""
     root = ET.Element("testsuites")
@@ -461,6 +500,29 @@ class Run:
         if self.forced:
             raise Unavailable(f"shard {shard.index + 1}: {why}")
         self.say(f"shard {shard.index + 1} of the remote run is run here: {why}")
+        self._run_here(shard, why)
+
+    def skipped_there(self, shards: list[Shard]) -> list[Shard]:
+        """Run here what the runners skipped (the module docstring); the shards, with one
+        more for it when there was any."""
+        there = [s for s in shards if s.where != "here" and s.junit and s.junit.is_file()]
+        names = list(dict.fromkeys(
+            name for s in there if s.junit for name in skipped_tests(s.junit, self.repo)))
+        if not names:
+            return shards
+        if self.forced:
+            self.say(f"{len(names)} test function(s) or module(s) were skipped by the runners "
+                     "and are NOT run here (--remote)")
+            return shards
+        self.say(f"running here the {len(names)} test function(s) or module(s) the runners skipped")
+        extra = Shard(len(shards), names)
+        self._run_here(extra, "the runners skipped these")
+        for shard in there:
+            if shard.junit:
+                without_skips(shard.junit)
+        return [*shards, extra]
+
+    def _run_here(self, shard: Shard, why: str) -> None:
         shard.where, shard.why_here = "here", why
         shard.junit = self.work / f"junit-{shard.index}.xml"
         shard.coverage = self.work / f"coverage-{shard.index}.db"
@@ -712,7 +774,7 @@ def run(argv: list[str], *, env: dict[str, str] | None = None,
     attempt.local_coverage = args.coverage
     try:
         attempt.say(f"{len(files)} test files, about {estimate:.0f} s here: asking the runners")
-        shards = attempt.go(files, deselect, seconds)
+        shards = attempt.skipped_there(attempt.go(files, deselect, seconds))
         return attempt.finish(shards, args.junit, args.log, args.coverage, started)
     except Unavailable as problem:
         return decline(str(problem))

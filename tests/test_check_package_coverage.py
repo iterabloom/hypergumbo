@@ -345,10 +345,9 @@ echo "${REMOTE_LOG:-===== 2 passed in 1.00s =====}" > "$log"
 [ -z "${REMOTE_DATA:-}" ] || cp "$REMOTE_DATA" "$data"
 exit "${REMOTE_RC:-0}"
 """
-#: As pytest run here: says with what, and leaves the case's other data file.
+#: As pytest run here: says with what.
 LOCAL_STUB = r"""#!/bin/bash
 echo "$*" >> "$BARRIER/../ran-here"
-[ -z "${LOCAL_DATA:-}" ] || cp "$LOCAL_DATA" "$COVERAGE_FILE"
 exit "${STUB_RC:-0}"
 """
 SOURCE = """def plain():
@@ -437,28 +436,23 @@ def test_a_failure_on_the_runners_is_the_packages_and_is_not_rerun(tmp_path: Pat
     assert case.said("ran-here") == []
 
 
-def test_lines_that_need_the_embedding_libraries_are_covered_here(tmp_path: Path) -> None:
-    """This machine has the libraries, a runner has not: the files that name them run here."""
+def test_embedding_code_covered_by_what_was_run_here_is_full_coverage(tmp_path: Path) -> None:
+    """The helper runs here what a runner skipped: its lines are in the data it leaves."""
     case = Remote(tmp_path, libraries=True)
-    rc, out = case.run(REMOTE_DATA=case.data("plain", *PLAIN), LOCAL_DATA=case.data("emb", *EMBEDDED))
+    rc, out = case.run(REMOTE_DATA=case.data("all", *PLAIN, *EMBEDDED))
     assert rc == 0, out
-    (here,) = case.said("ran-here")
-    assert here.startswith("packages/hypergumbo-core/tests/test_e.py -n auto"), here
+    assert case.said("ran-here") == []
 
 
-def test_an_embedding_line_those_files_miss_has_the_whole_package_run_here(tmp_path: Path) -> None:
+@pytest.mark.parametrize("answer", [0, 1])
+def test_embedding_code_still_uncovered_has_the_whole_package_run_here(
+        tmp_path: Path, answer: int) -> None:
+    """Its own pytest judges it (--cov-fail-under): that answer stands."""
     case = Remote(tmp_path, libraries=True)
-    for answer in ("0", "1"):
-        (tmp_path / "ran-here").unlink(missing_ok=True)
-        # The whole package's own pytest judges itself (--cov-fail-under): its answer stands.
-        stub = LOCAL_STUB.replace('exit "${STUB_RC:-0}"',
-                                  f'case "$*" in *fail-under*) exit {answer} ;; esac; exit 0')
-        (tmp_path / "stub-bin" / "pytest").write_text(stub)
-        rc, out = case.run(REMOTE_DATA=case.data(f"plain{answer}", *PLAIN),
-                           LOCAL_DATA=case.data(f"none{answer}", 1))
-        assert rc == int(answer), out
-        assert len(case.said("ran-here")) == 2, case.said("ran-here")
-        assert case.said("ran-here")[1].startswith("packages/hypergumbo-core/tests -n auto")
+    rc, out = case.run(REMOTE_DATA=case.data("plain", *PLAIN), STUB_RC=str(answer))
+    assert rc == answer, out
+    (here,) = case.said("ran-here")
+    assert here.startswith("packages/hypergumbo-core/tests -n auto"), here
 
 
 @pytest.mark.parametrize("why", ["declined", "--local", "CI", "parallel", "no remote"])

@@ -74,14 +74,15 @@ import coverage
 here = Path(__file__).resolve().parent
 plan = json.loads((here / "stub-plan.json").read_text()) if (here / "stub-plan.json").exists() else {}
 argv = sys.argv[2:]
-files = [a for a in argv if a.endswith(".py") and not a.startswith("-")]
+files = [a for a in argv if a.split("::")[0].endswith(".py") and not a.startswith("-")]
 junit = next(a.split("=", 1)[1] for a in argv if a.startswith("--junit-xml="))
 with (here / "stub.jsonl").open("a") as handle:
     handle.write(json.dumps({"argv": argv, "files": files,
                              "told_where_coverage_goes": "COVERAGE_FILE" in os.environ}) + "\n")
 failing = set(plan.get("failing", []))
 cases = "".join(
-    f'<testcase classname="{f[:-3].replace("/", ".")}" name="test_it" time="0.25">'
+    f'<testcase classname="{f.split("::")[0][:-3].replace("/", ".")}" '
+    f'name="{(f.split("::") + ["test_it"])[1]}" time="0.25">'
     + ('<failure message="boom">boom</failure>' if f in failing else "") + "</testcase>"
     for f in files)
 Path(junit).write_text(
@@ -99,7 +100,8 @@ sys.exit(1 if failing & set(files) else 0)
 
 class Runners:
     """Stand-in runners: what each shard's runner does is ``doing[shard]``, one of
-    ``pass``, ``fail``, ``machine``, ``other-commit``, ``silent`` (claims, never
+    ``pass``, ``fail``, ``skip`` (one test of each file passes, two parameters of another
+    and a method are skipped, one fails as expected), ``machine``, ``other-commit``, ``silent`` (claims, never
     answers), ``garbage`` or ``none`` (does not claim). The default is ``pass``."""
 
     def __init__(self, lab: Lab, tmp: Path, **doing: str) -> None:
@@ -143,8 +145,18 @@ class Runners:
             f'<testcase classname="{f[:-3].replace("/", ".")}" name="test_it" time="0.5">'
             + ('<failure message="boom">boom</failure>' if doing == "fail" else "")
             + "</testcase>" for f in files)
+        tests, skipped = len(files), 0
+        if doing == "skip":
+            for f in files:
+                module, skip = f[:-3].replace("/", "."), '<skipped type="pytest.skip" message="3.12+"/>'
+                cases += (f'<testcase classname="{module}" name="test_p[a.b]@group">{skip}</testcase>'
+                          f'<testcase classname="{module}" name="test_p[c]">{skip}</testcase>'
+                          f'<testcase classname="{module}.TestK" name="test_m">{skip}</testcase>'
+                          f'<testcase classname="{module}" name="test_x">'
+                          '<skipped type="pytest.xfail" message="known"/></testcase>')
+            tests, skipped = 5 * len(files), 4 * len(files)
         (out / "junit.xml").write_text(
-            f'<testsuites><testsuite name="pytest" tests="{len(files)}" errors="0" skipped="0" '
+            f'<testsuites><testsuite name="pytest" tests="{tests}" errors="0" skipped="{skipped}" '
             f'failures="{len(files) if doing == "fail" else 0}">{cases}</testsuite></testsuites>')
         if doing == "bad-junit":
             (out / "junit.xml").write_text("<testsuites><testsuite>")
@@ -462,6 +474,44 @@ def test_a_failure_on_a_runner_is_a_failure_and_is_not_rerun(client: Client) -> 
 
 
 # ── what is run here in a runner's place ────────────────────────────────────
+
+def test_what_a_runner_skipped_is_run_here(client: Client, lab: Lab, tmp_path: Path) -> None:
+    """A skip is green: a run sent away would otherwise drop the tests a runner cannot run."""
+    assert client.run(runners=Runners(lab, tmp_path, s0="skip")) == 0
+    (here,) = client.local_runs()
+    (sent,) = {name.split("::")[0] for name in here["files"]}
+    assert here["files"] == [f"{sent}::test_p", f"{sent}::TestK::test_m"], "each once, not the xfail"
+    assert "running here the 2 test function(s) or module(s) the runners skipped" in client.said
+    cases = list(ET.parse(client.junit).getroot().iter("testcase"))  # noqa: S314 -- ours
+    skips = [case.get("name") for case in cases if case.find("skipped") is not None]
+    assert skips == ["test_x"], "a test run here is still reported as skipped"
+    assert "===== 6 passed, 1 skipped in " in client.log.read_text()
+    assert client.covered() == [1, 2, 3], "what they cover here is in the merged data"
+
+
+def test_a_skipped_test_that_fails_here_fails_the_run(client: Client, lab: Lab, tmp_path: Path) -> None:
+    plan = client.stub.parent / "stub-plan.json"
+    plan.write_text(json.dumps({"failing": [f"{TESTS[0]}::test_p"]}))
+    assert client.run(runners=Runners(lab, tmp_path, s0="skip"), files=TESTS[:1]) == 1, client.said
+
+
+def test_under_remote_what_was_skipped_is_said_and_not_run(client: Client, lab: Lab,
+                                                           tmp_path: Path) -> None:
+    assert client.run(mode="remote", runners=Runners(lab, tmp_path, s0="skip")) == 0
+    assert client.local_runs() == []
+    assert "2 test function(s) or module(s) were skipped by the runners and are NOT run here" in client.said
+
+
+def test_a_module_skipped_whole_is_named_as_its_file(tmp_path: Path) -> None:
+    (tmp_path / "packages/a-b/tests").mkdir(parents=True)
+    (tmp_path / "packages/a-b/tests/test_m.py").write_text("")
+    report = tmp_path / "r.xml"
+    report.write_text('<testsuites><testsuite><testcase classname="" name="packages.a-b.tests.test_m">'
+                      '<skipped message="collection skipped"/></testcase>'
+                      '<testcase classname="gone.test_z" name="test_q"><skipped/></testcase>'
+                      "</testsuite></testsuites>")
+    assert remote.skipped_tests(report, tmp_path) == ["packages/a-b/tests/test_m.py"]
+
 
 def test_nobody_claims_so_everything_is_run_here(client: Client) -> None:
     runners = Runners(client.lab, client.tmp, s0="none", s1="none", s2="none", s3="none")
