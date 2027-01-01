@@ -11,9 +11,10 @@ Three assertions lock the contract:
 
   1. every path AGENTS.md names as governance is covered by a CODEOWNERS entry;
   2. every CODEOWNERS entry designates at least one ``@owner``, except the
-     tracker's ops directories, which are deliberately owner-less (auto-sync
-     merges them without review; signed ops, ADR-0066, are their protection)
-     and must come after ``/.agent/`` because GitHub applies the last match;
+     tracker's ops directories (auto-sync merges them without review; signed
+     ops, ADR-0066, protect them once signing is enabled) and the playbooks,
+     which the owner leaves without an owner on purpose; those entries
+     must come after ``/.agent/`` because GitHub applies the last match;
   3. the patterns are GitHub gitignore-globs, not Forgejo/Gitea regex — this
      file was migrated from regex (``\\.githooks/.*``) to GitHub glob
      (``/.githooks/``) during the Codeberg → GitHub migration (PR-E), and must
@@ -77,9 +78,11 @@ def test_codeowners_covers_agents_governance_list() -> None:
     )
 
 
-#: Owner-less on purpose: tracker auto-sync PRs touch only these, and a
-#: required code-owner review would hold every one of them for the owner.
-OWNERLESS = ("/.agent/tracker/.ops/", "/.agent/tracker-workspace/.ops/")
+#: Owner-less on purpose: tracker auto-sync PRs touch only the ops, and a
+#: required code-owner review would hold every one of them for the owner;
+#: a playbook changes without the owner's review.
+OWNERLESS = ("/.agent/tracker/.ops/", "/.agent/tracker-workspace/.ops/",
+             "/.agent/agent_playbooks_protocols_sops_skills/")
 
 #: The owner's account with a seat on the repository. GitHub ignores an
 #: owner without write access, which would leave the gate empty.
@@ -94,7 +97,7 @@ def test_every_codeowners_entry_has_an_owner() -> None:
         assert all(o.startswith("@") for o in owners), (pattern, owners)
 
 
-def test_only_the_tracker_ops_directories_are_ownerless() -> None:
+def test_only_the_tracker_ops_and_the_playbooks_are_ownerless() -> None:
     entries = _codeowners_entries()
     ownerless = [p for p, owners in entries if not owners]
     assert sorted(ownerless) == sorted(OWNERLESS)

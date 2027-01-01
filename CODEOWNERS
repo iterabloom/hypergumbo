@@ -27,12 +27,14 @@
 # --- Git hooks, installation & agent-policy validation ---------------------
 /.githooks/                    @josh-iterabloom
 /.agent/                       @josh-iterabloom
-# Tracker ops: no owner. Auto-sync merges them without review (as before this
-# file was enforced); signed ops (ADR-0066) are their protection.
+# Tracker ops: no owner. Auto-sync merges them without review.
+# Signed ops (ADR-0066) are their protection as soon as signing is enabled in hypergumbo-tracker.
 /.agent/tracker/.ops/
 /.agent/tracker-workspace/.ops/
 /scripts/install-hooks         @josh-iterabloom
 /scripts/validate-agents.sh    @josh-iterabloom
+# Agent playbooks, protocols, SOPs, skills, etc: no owner. Auto-sync merges them without review.
+/.agent/agent_playbooks_protocols_sops_skills/
 
 # --- Forge-automation scripts (CI / PR / failover) -------------------------
 /scripts/auto-pr               @josh-iterabloom
