@@ -32,6 +32,9 @@ Rust and Go method calls reach the right function more often, more built-in type
 
 ### Fixed
 
+- **Functions assigned to a member are in the map** (`exports.get = …`, `res.send = function …`), so JavaScript calls reach them.
+- **A JavaScript module that exports a function still offers its other exports.** `lib.extra()` was left unresolved.
+- **`JSON.stringify()` is no longer linked to a repository's own `stringify`.**
 - **`pip install hypergumbo` needs no C compiler, and works on Linux ARM, Alpine and Intel Macs.** Three grammar packages had no wheel there.
 - **The sketch's opening description finds the right paragraph more often**, without the optional language model.
 - **A route with a converter is matched** (`/orders/<int:id>` in Flask and Django, `/orders/{id:int}` in Starlette). A client call to one had no edge.

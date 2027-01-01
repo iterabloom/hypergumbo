@@ -107,7 +107,7 @@ extract:
   between consecutive route-handler arguments
   (``app.post(p, auth, handler)``) tagged
   ``meta.framework_dispatch="middleware_chain"``. A function assigned to a
-  property (``obj.h = fn``, ``module.exports = fn``) is an
+  property (``obj.h = fn``, ``module.exports = fn``, by name or written there) is an
   ``object_field_reference`` too, except where the write is a catalogued
   handler registration (``ws.onmessage = fn``, below), which is a
   ``callback_argument_reference`` like its ``addEventListener`` twin (WI-vubal).
@@ -1472,7 +1472,9 @@ class _ExportForms:
     ``passed_on_all``: the specifiers of ``export * from``. ``renamed``:
     ``(local, exported_as)`` per export of a local binding under another name
     (``export {x as y}``, ``exports.y = x``, ``module.exports = {y: x}``).
-    ``commonjs_whole``: the identifier ``module.exports = X`` assigns.
+    ``commonjs_whole``: the identifier ``module.exports = X`` assigns, or the
+    name of the function written there (:func:`_assigned_function_name`).
+    ``commonjs_members``: it also assigns ``exports.key`` / ``module.exports.key``.
     ``namespace_from``: how many ``export * as ns from`` the file holds.
     """
 
@@ -1480,13 +1482,14 @@ class _ExportForms:
     passed_on_all: list[str]
     renamed: list[tuple[str, str]]
     commonjs_whole: str | None = None
+    commonjs_members: bool = False
     namespace_from: int = 0
 
 
 def _commonjs_target(stmt: "tree_sitter.Node", source: bytes) -> "tuple[str, str | None, tree_sitter.Node] | None":
     """``("whole", None, value)`` for ``module.exports = value`` and
     ``("named", key, value)`` for ``exports.key = value`` /
-    ``module.exports.key = value``, through a chain
+    ``module.exports.key = value`` (``exports['key']`` too), through a chain
     (``exports = module.exports = value``); else None."""
     expr = stmt.child(0)
     found: tuple[str, str | None] | None = None
@@ -1494,22 +1497,25 @@ def _commonjs_target(stmt: "tree_sitter.Node", source: bytes) -> "tuple[str, str
         left = expr.child_by_field_name("left")
         if left is not None and _is_module_exports(left, source):
             found = ("whole", None)
-        elif left is not None and left.type == "member_expression":
+        elif left is not None and left.type in ("member_expression", "subscript_expression"):
             obj = left.child_by_field_name("object")
-            prop = left.child_by_field_name("property")
+            prop = left.child_by_field_name("property") or left.child_by_field_name("index")
             if obj is not None and prop is not None and (
                 (obj.type == "identifier" and _node_text(obj, source) == "exports")
                 or _is_module_exports(obj, source)
             ):
-                found = ("named", _node_text(prop, source))
+                key = _member_key(prop, source)
+                found = ("named", key) if key is not None else None
         expr = expr.child_by_field_name("right")
     return (found[0], found[1], expr) if found is not None and expr is not None else None
 
 
-def _commonjs_exported_objects(root: "tree_sitter.Node", source: bytes) -> frozenset[int]:
+def _commonjs_exported_values(root: "tree_sitter.Node", source: bytes) -> frozenset[int]:
     """The node ids of the object literals a top-level ``module.exports =
-    {...}`` assigns (through a chain too, :func:`_commonjs_target`): a
-    function value bound to one of their keys is exported (WI-tobuf part 2).
+    {...}`` assigns (through a chain too, :func:`_commonjs_target`), a
+    function value bound to one of their keys being exported (WI-tobuf part
+    2), and of the functions a top-level ``module.exports = function () {}``
+    or ``exports.k = () => {}`` assigns.
 
     By position, not by name: ``module.exports = { bar: function () {} }``
     exports that function, not a local ``function bar`` the file also
@@ -1520,7 +1526,10 @@ def _commonjs_exported_objects(root: "tree_sitter.Node", source: bytes) -> froze
         if stmt.type != "expression_statement":
             continue
         target = _commonjs_target(stmt, source)
-        if target is not None and target[0] == "whole" and target[2].type == "object":
+        if target is not None and (
+            target[2].type in _JSTS_BOUND_FUNCTION_VALUES
+            or (target[0] == "whole" and target[2].type == "object")
+        ):
             found.add(target[2].id)
     return frozenset(found)
 
@@ -1541,8 +1550,11 @@ def _export_forms(tree: "tree_sitter.Tree", source: bytes) -> _ExportForms:
             if target is None:
                 continue
             how, key, value = target
+            forms.commonjs_members |= how == "named"
             if how == "whole" and value.type == "identifier":
                 forms.commonjs_whole = _node_text(value, source)
+            elif how == "whole" and value.type in _JSTS_BOUND_FUNCTION_VALUES:
+                forms.commonjs_whole = _own_name(value, source) or JS_DEFAULT_EXPORT_NAME
             elif how == "whole" and value.type == "object":
                 for prop in value.children:
                     pair_key = prop.child_by_field_name("key") if prop.type == "pair" else None
@@ -1665,6 +1677,7 @@ def _import_scopes(
         return files[key]
 
     commonjs_by_file, default_by_file = _file_defaults(forms, declarations or {})
+    with_members = {rel for _pf, rel, exported in forms if exported.commonjs_members}
     for pf, rel, exported in forms:
         scope = scopes[rel]
         originals = pf.named_import_originals or {}
@@ -1682,7 +1695,11 @@ def _import_scopes(
             if module is None:
                 continue
             if alias in required and module in commonjs_by_file:
+                # ``lib()`` is what ``module.exports`` was assigned, and
+                # ``lib.extra()`` a function exported beside it.
                 scope.add_named(module, commonjs_by_file[module], alias=alias)
+                if module in with_members:
+                    scope.add_namespace(module, alias)
             elif alias in module_objects:
                 scope.add_namespace(module, alias)
             elif module in default_by_file:
@@ -6182,7 +6199,7 @@ def _classify_anon_function(
       ``(function () {})()`` / ``(() => {})()``.
 
     Returns ``None`` for any other position. A variable-bound, an
-    object-property or an ``export default`` function is extracted by its own
+    object-property, an assigned or an ``export default`` function is extracted by its own
     branch, named after its binding (:func:`_bound_function_symbol`). A
     return / ternary / template-substitution function is not extracted at all
     (it has no call-site anchor for a companion incoming edge and no name, so
@@ -6299,6 +6316,72 @@ def _jsts_pair_key_name(pair: "tree_sitter.Node", source: bytes) -> Optional[str
     return None
 
 
+def _member_key(key: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """What ``o.k`` or ``o['k']`` names, or ``None`` when the key is an expression."""
+    if key.type == "string":
+        return _jsts_string_key(key, source)
+    return _node_text(key, source) if key.type.endswith("property_identifier") else None
+
+
+def _own_name(function: "tree_sitter.Node", source: bytes) -> Optional[str]:
+    """The name a function expression gives itself (``function send() {}``)."""
+    name = function.child_by_field_name("name")
+    return _node_text(name, source) if name is not None else None
+
+
+def _assigned_member(assignment: "tree_sitter.Node") -> "tree_sitter.Node | None":
+    """The member a function written in place is assigned to: the left side, or
+    for ``module.exports = exports = function () {}`` the one next to it in the
+    chain. ``None`` when the value is no such function, or goes to a name."""
+    value = assignment.child_by_field_name("right")
+    if value is None or value.type not in _JSTS_BOUND_FUNCTION_VALUES:
+        return None
+    at: "tree_sitter.Node | None" = assignment
+    while at is not None and at.type == "assignment_expression":
+        left = at.child_by_field_name("left")
+        if left is not None and left.type in ("member_expression", "subscript_expression"):
+            return left
+        at = at.parent
+    return None
+
+
+_DOTTED = re.compile(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*")
+
+
+def _assigned_function_name(
+    assignment: "tree_sitter.Node", source: bytes, class_name: Optional[str],
+) -> Optional[tuple[str, str]]:
+    """The name and the kind of the function an assignment gives to a member,
+    or ``None`` when it gives none (:func:`_assigned_member`) or the key is an
+    expression.
+
+    An export is a ``function`` named as an importer names it: ``exports.k`` is
+    ``k``, and ``module.exports`` the function's own name, else ``default``.
+    Any other member is a ``method``, since it is called on what holds it, and
+    is named with that (``res.send``; ``Foo.bar`` for ``Foo.prototype.bar``;
+    ``K.run`` for ``this.run`` in class ``K``). A function of that short name
+    would answer a bare ``send()``, or ``lib.send()`` of an imported module.
+    What holds it is left out when it is an expression (``make().run``)."""
+    member = _assigned_member(assignment)
+    if member is None:
+        return None
+    if _is_module_exports(member, source):
+        value = assignment.child_by_field_name("right")
+        own = _own_name(value, source) if value is not None else None
+        return own or JS_DEFAULT_EXPORT_NAME, "function"
+    key = member.child_by_field_name("property") or member.child_by_field_name("index")
+    name = _member_key(key, source) if key is not None else None
+    holder = member.child_by_field_name("object")
+    if name is None or holder is None:
+        return None
+    held_by = _node_text(holder, source).removesuffix(".prototype")
+    if held_by in ("exports", "module.exports"):
+        return name, "function"
+    if held_by == "this" and class_name:
+        held_by = class_name
+    return f"{held_by}.{name}" if _DOTTED.fullmatch(held_by) else name, "method"
+
+
 #: The node types a class member's or object method's key is written as: its
 #: first such child is the key (a decorator, a modifier, the parameters, a
 #: type annotation and the value are other node types or come after it).
@@ -6361,11 +6444,13 @@ def _bound_function_symbol(
     line_offset: int,
     file_stable_id: str,
     ancestors: "TreeAncestors | None" = None,
+    kind: str = "function",
 ) -> Symbol:
-    """The ``function`` symbol of a function VALUE bound to ``name``: by a
+    """The ``function`` (or ``kind``) symbol of a function VALUE bound to ``name``: by a
     variable (``const f = () => 1``, ``binder`` the declaration), an
-    object-literal key (``{ k: function (a) {} }``, the ``pair``) or ``export
-    default`` (the ``export_statement``; WI-tobuf part 2).
+    object-literal key (``{ k: function (a) {} }``, the ``pair``), an assignment
+    to a member (``exports.k = () => 1``) or ``export default`` (the
+    ``export_statement``; WI-tobuf part 2).
 
     Positioned at the value, so the call pass finds it where the function
     is (``_get_enclosing_function``, ``_registration_handlers``). Its stable
@@ -6382,16 +6467,16 @@ def _bound_function_symbol(
     # Typed stable_id (spec §6 typed tier)
     norm_sig = _jsts_callable_hashed(value_node, source)
     stable_id = make_typed_stable_id(
-        "function", norm_sig,
+        kind, norm_sig,
         name=name,
         qualified_name=_jsts_chain(binder, source, name, lang, around),
         file_stable_id=file_stable_id,
         is_async=declares_async(value_node),
     ) if norm_sig else None
     return Symbol(
-        id=_make_symbol_id(str(file_path), span.start_line, span.end_line, name, "function", lang),
+        id=_make_symbol_id(str(file_path), span.start_line, span.end_line, name, kind, lang),
         name=name,
-        kind="function",
+        kind=kind,
         language=lang,
         path=str(file_path),
         span=span,
@@ -6515,8 +6600,9 @@ def _extract_tree_symbols(
     # object for each node it visits and lets it go, so an ``id()`` names no
     # node once the object is freed and a later node can be given the same one.
     processed_handlers: set["tree_sitter.Node"] = set()
-    # ``module.exports = { k: function () {} }``: the key functions it exports.
-    commonjs_objects = _commonjs_exported_objects(tree.root_node, source)
+    # ``module.exports = { k: function () {} }``, ``exports.k = () => {}``:
+    # the functions written in place that it exports.
+    commonjs_values = _commonjs_exported_values(tree.root_node, source)
     commonjs_exported: list[Symbol] = []
 
     # Pre-pass: collect React.lazy(() => import('./path')) declarations.
@@ -7103,7 +7189,21 @@ def _extract_tree_symbols(
                     key_name, value_node, node, source,
                     file_path, lang, run, line_offset, file_stable_id, ancestors,
                 ))
-                if node.parent is not None and node.parent.id in commonjs_objects:
+                if node.parent is not None and node.parent.id in commonjs_values:
+                    commonjs_exported.append(symbols[-1])
+
+        # A function written in place as the value of an assignment to a
+        # member: ``exports.k = async () => {}``, ``res.send = function () {}``.
+        elif node.type == "assignment_expression":
+            value_node = node.child_by_field_name("right")
+            assigned = _assigned_function_name(
+                node, source, _get_class_context(node, source, ancestors(node)))
+            if assigned is not None and value_node is not None:
+                symbols.append(_bound_function_symbol(
+                    assigned[0], value_node, node, source,
+                    file_path, lang, run, line_offset, file_stable_id, ancestors, kind=assigned[1],
+                ))
+                if value_node.id in commonjs_values:
                     commonjs_exported.append(symbols[-1])
 
         # Export default function - extract the function symbol
@@ -7318,10 +7418,9 @@ def _extract_commonjs_export_names(
     ``module.exports = require('./x')`` re-exports another module and binds no
     local declaration; a computed ``exports[k] = f`` has no static name. All
     three collect nothing. Function and class EXPRESSIONS on the right-hand
-    side are not collected either: ``exports.k = function () {}`` has no
-    symbol, and the symbol of ``{ k: function () {} }`` is marked by its
-    position, not by the name ``k``, which would mark a local ``function k``
-    too (:func:`_commonjs_exported_objects`).
+    side are not collected either: the symbol of ``exports.k = function ()
+    {}`` or ``{ k: function () {} }`` is marked by its position, not by the
+    name ``k``, which would mark a local ``function k`` too (:func:`_commonjs_exported_values`).
     """
     expr = stmt.child(0)
     whole = named = False
@@ -8627,13 +8726,21 @@ def _extract_edges(
                 evidence_type=evidence,
             ))
 
-    def _emit_bound_value_reference(pair: "tree_sitter.Node") -> None:
-        """The ``references`` edge to the function an object-literal key
-        binds inline (``{ create: function () {} }``; WI-tobuf part 2), from
+    def _emit_bound_value_reference(
+        pair: "tree_sitter.Node", field_name: str = "value", is_entered: bool = False,
+    ) -> None:
+        """The ``references`` edge to the function an object-literal key or an
+        assignment binds inline (``{ create: function () {} }``, ``o.create =
+        function () {}``; WI-tobuf part 2), from
         the enclosing function or the module: what ``{ create: make }``
         already gets, so the function and what it calls stay reachable from
-        the code that builds the object."""
-        value = pair.child_by_field_name("value")
+        the code that builds the object.
+
+        ``is_entered``: the edge is one taint crosses
+        (``edge_types.is_callback_registration``). An assigned function is
+        entered when the assignment registers a handler, and when it is
+        written inside another function, whose variables it uses."""
+        value = pair.child_by_field_name(field_name)
         if value is None or value.type not in _JSTS_BOUND_FUNCTION_VALUES or symbol_by_position is None:
             return
         target = symbol_by_position.get((
@@ -8652,7 +8759,10 @@ def _extract_edges(
                 line=pair.start_point[0] + 1 + line_offset,
                 origin=PASS_ID,
                 origin_run_id=run.execution_id,
-                evidence_type="object_field_reference",
+                evidence_type=(
+                    "callback_argument_reference"
+                    if is_entered or (field_name == "right" and holder is not module_symbol)
+                    else "object_field_reference"),
             ))
 
     edges: list[Edge] = []
@@ -9435,7 +9545,12 @@ def _extract_edges(
                                     var_types.get(obj_name) if obj_name else None
                                 ),
                                 call_construct="method",
-                                stdlib_member_name=method_name in JS_BUILTIN_METHODS,
+                                stdlib_member_name=(
+                                    method_name in JS_BUILTIN_METHODS
+                                    # ``JSON.stringify()``: the language's own object.
+                                    or (obj_name in JS_BUILTIN_NAMES
+                                        and binder.bind(obj_node, obj_name) is None)
+                                ),
                             ))
                             edge_added = True
 
@@ -9903,6 +10018,10 @@ def _extract_edges(
                                 else "object_field_reference"
                             ),
                         ))
+
+            # The same for a function written there (``ws.onmessage = () => {}``).
+            if _lhs is not None and _assigned_member(node) is not None:
+                _emit_bound_value_reference(node, "right", is_entered=_registered)
 
             # META-mino: ``f = handler`` -- a plain name bound to a function.
             if (

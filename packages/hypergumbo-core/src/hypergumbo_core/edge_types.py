@@ -337,10 +337,10 @@ def is_callback_registration(
     predicate a registered handler's flow is lost: the source is attributed
     to the ENCLOSING function and the sink lives in the CALLBACK, so an
     ``addEventListener``, ``http.createServer`` or ``process.on`` handler
-    reports nothing. The common property is that the handler OWNS A SYMBOL —
-    an inline ``ws.onmessage = function (ev) {...}`` is minted none,
-    collapses onto its enclosing function, and reports its flow there
-    already.
+    reports nothing. The common property is that the handler OWNS A SYMBOL. A
+    function assigned in place (``ws.onmessage = function (ev) {...}``) owns
+    one too, and carries the stamp when the assignment registers a handler
+    or stands inside another function, whose variables it uses.
 
     This is the :func:`is_grpc_rpc_implementation` move and it is here for the
     same stated reason: one home for "is this the narrowed form", so the

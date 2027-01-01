@@ -49,6 +49,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from hypergumbo_core.io_boundary import load_catalog, tag_io_boundaries
+import pytest
+
+from hypergumbo_core.edge_types import is_callback_registration
 from hypergumbo_core.ir import Edge
 from hypergumbo_lang_mainstream.js_ts import analyze_javascript
 
@@ -343,48 +346,18 @@ class TestKnownGapsStayGaps:
         assert _dsts(edges) == set()
 
 
-class TestTheHandlerBodyStaysWithItsEnclosingFunction:
-    """THE MECHANISM BEHIND A LIVE FINDING, pinned because it is load-bearing
-    and was discovered by refutation rather than designed.
+class TestTaintEntersAHandlerWrittenInPlace:
+    """What a live finding rests on. ``ws.onmessage = function (ev) { exec('ls '
+    + ev.data); }`` verifies as ``violated / untrusted-input-no-subprocess``
+    with origin ``net_recv``, and it is a true finding: network bytes reach a
+    shell. The source is the registration, credited to the enclosing function;
+    the sink is in the handler, which has a symbol of its own. So the finding
+    exists only while the edge between the two is one taint crosses
+    (``edge_types.is_callback_registration``), and an edge with any other
+    stamp would turn it into an all-clear that nothing reports.
 
-    WI-dosuh was predicted to be correct-but-INERT: classifying the site was
-    said to buy no finding, because taint must also ENTER the handler and the
-    enclosing-function-to-callback edge is ``references``, which is not in
-    ``TAINT_CALL_EDGE_TYPES``. Measured on the production path, that prediction
-    is REFUTED for one spelling of three, and the difference is symbol
-    structure, not danger:
-
-      * ``addEventListener`` passes its callback as an ARGUMENT, and WI-zavad's
-        ``_emit_anon_callback_reference_edges`` mints that callback its own
-        symbol (``_cb_addEventListener@<n>``). A sink inside the callback hangs
-        off THAT symbol, behind the ``references`` edge -- inert as predicted
-        WHEN THIS WAS WRITTEN. WI-nisud has since made that edge crossable for
-        taint (``edge_types.is_callback_registration``), so this spelling now
-        produces the finding too. The structural assertions below are unchanged
-        by that and are what this class pins; only the word "uncrossable" was
-        ever a verdict claim, and it has expired.
-      * An ASSIGNMENT right-hand side is minted no symbol at all, so an inline
-        handler's body is attributed to the ENCLOSING function. Source and sink
-        land on one node, and the structural arm reports the flow:
-        ``ws.onmessage = function (ev) { exec('ls ' + ev.data); }`` verifies as
-        ``violated / untrusted-input-no-subprocess`` with origin ``net_recv``.
-        It is a TRUE finding -- network bytes really do reach a shell.
-      * A NAMED handler (``ws.onmessage = handle``) stays inert exactly as
-        predicted, and for a stronger reason than expected: there is no edge of
-        any type from the registering function to ``handle`` (filed as
-        WI-vubal).
-
-    THIS IS NOT AN ARGUMENT FOR MINTING A SYMBOL ON THE ASSIGNMENT SIDE. Doing
-    so would make the inline spelling inert too -- reproducing the very defect
-    WI-nisud exists to remove, and trading a true finding for symmetry. The
-    collapse is accidentally CORRECT here: the handler body genuinely executes
-    with the received value in scope, so a sink in it is genuinely reachable
-    from the source.
-
-    So this pins the structure, not the verdict: if a future change gives the
-    assignment RHS its own symbol, the live finding disappears silently, and
-    this test is what says so. Verdicts and fixtures:
-    ~/hypergumbo_lab_notebook/dosuh_family_09102026/.
+    The same program written with ``addEventListener`` has the same two
+    symbols and the same edge.
     """
 
     _SRC = (
@@ -408,31 +381,18 @@ class TestTheHandlerBodyStaysWithItsEnclosingFunction:
         assert len(hits) == 1, [(e.src, e.dst) for e in edges]
         return hits[0].src
 
-    def test_the_assignment_sink_shares_the_source_symbol(
-        self, tmp_path: Path,
+    @pytest.mark.parametrize(("registers", "row", "handler"), [
+        ("viaAssignment", ":onmessage:unresolved", ":ws.onmessage:"),
+        ("viaListener", ":addEventListener:unresolved", "_cb_addEventListener"),
+    ])
+    def test_taint_crosses_from_the_registration_to_the_sink(
+        self, tmp_path: Path, registers: str, row: str, handler: str,
     ) -> None:
-        """One node holds both, which is what lets the structural arm see a
-        flow with no callback edge to cross."""
-        edges = _edges(tmp_path / "collapse", self._SRC)
-        source_src = self._src_of(edges, ":onmessage:unresolved", "viaAssignment")
-        sink_src = self._src_of(edges, ":exec:unresolved", "viaAssignment")
-        assert source_src == sink_src
-
-    def test_the_listener_sink_does_not(self, tmp_path: Path) -> None:
-        """THE CONTROL that makes the assertion above mean something: the
-        identical program written with ``addEventListener`` puts the sink on a
-        different symbol, which is why it stays inert."""
-        edges = _edges(tmp_path / "collapse2", self._SRC)
-        source_src = self._src_of(edges, ":addEventListener:unresolved", "viaListener")
-        sink_hits = [
-            e for e in edges
-            if e.edge_type == "calls" and e.dst.endswith(":exec:unresolved")
-            and "_cb_addEventListener" in e.src
-        ]
-        assert len(sink_hits) == 1, [(e.src, e.dst) for e in edges]
-        assert sink_hits[0].src != source_src
-        assert any(
-            e.edge_type == "references" and e.src == source_src
-            and "_cb_addEventListener" in e.dst
-            for e in edges
-        ), "the callback should be linked by a references edge"
+        edges = _edges(tmp_path / "entered", self._SRC)
+        source_src = self._src_of(edges, row, registers)
+        sink_src = self._src_of(edges, ":exec:unresolved", handler)
+        assert source_src != sink_src
+        assert [
+            is_callback_registration(e.edge_type, {"evidence_type": e.evidence_type})
+            for e in edges if e.src == source_src and e.dst == sink_src
+        ] == [True]
