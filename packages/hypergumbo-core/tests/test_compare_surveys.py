@@ -4,8 +4,11 @@
 The three levels are tested beside ``hypergumbo_core.survey_comparison``. Here
 the command is: agreement exits 0, a difference 1, and a run that could not
 compare anything 2, so a failure never reads as agreement. The last test
-surveys a small tree twice with different thread counts and needs the
-installed packages.
+surveys a small tree twice with different thread counts.
+
+The script imports hypergumbo_core and runs it, so these tests are here, where it is
+installed, and not in the top-level ``tests/``: the scheduled run of those has no
+hypergumbo package, on purpose (``tests/helpers_package_src.py``).
 """
 # covers: scripts/compare-surveys
 from __future__ import annotations
@@ -18,7 +21,7 @@ from types import ModuleType
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "compare-surveys"
+SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "compare-surveys"
 
 
 def _script() -> ModuleType:
@@ -75,6 +78,6 @@ def test_two_real_surveys_with_different_thread_counts_agree(
         "from price import total\n\n\ndef checkout(n):\n    return total(n)\n", encoding="utf-8")
     code = _script().main(["full", "--repo", str(repo), "--threads", "1,4",
                            "--work", str(tmp_path / "work")])
-    out = capsys.readouterr().out
-    assert code == 0, out
+    out, err = capsys.readouterr()
+    assert code == 0, out + err
     assert "L0 equal; L1 equal; L2 equal" in out

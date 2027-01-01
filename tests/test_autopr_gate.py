@@ -26,6 +26,7 @@ API). Bash contributes no Python coverage.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import threading
 import time
@@ -52,6 +53,23 @@ GITHUB_ANSWERS = [
 ]
 
 
+#: A time limit for a run that is to end held for the owner: a minute to get there, and
+#: nothing once it has. With a limit of a few seconds instead, a busy machine ran out of
+#: it before the change was held, and an idle one waited the rest out in every test.
+UNTIL_HELD = "until held"
+
+#: ``date``, whose clock jumps past any limit once THIS run has held the change: the gate
+#: file says "held" and is newer than the run. (A file an earlier run left is not.)
+HELD_CLOCK = """#!/bin/sh
+if [ "$*" = "+%s" ] && [ -n "$HELD_SINCE" ] && [ "$HELD_FILE" -nt "$HELD_SINCE" ] \\
+        && grep -q '^gate-held:' "$HELD_FILE"; then
+    echo $(($({date} +%s) + 100000))
+else
+    exec {date} "$@"
+fi
+"""
+
+
 class Gate:
     """A lab, an agent's clone of it with GitHub as a second remote, and a way to
     run ``auto-pr`` there while the lab's worker works."""
@@ -73,6 +91,9 @@ class Gate:
         self.agent.git("remote", "add", "github", str(self.github))
         self.agent.git("push", "--quiet", "github", "origin/dev:refs/heads/dev")
         self.bindir = bindir_with_fakes(tmp_path)
+        clock = self.bindir / "date"
+        clock.write_text(HELD_CLOCK.format(date=shutil.which("date")))
+        clock.chmod(0o755)
         self.sentinel = tmp_path / "result.json"
         self.history = tmp_path / "history.jsonl"
         self.curl_log: Path | None = None
@@ -136,6 +157,12 @@ class Gate:
         # ``wait`` reads the watcher's result where a run leaves it by default.
         if mode == "--foreground" and "wait" not in argv:
             full_env["AUTOPR_RESULT_FILE"] = str(self.sentinel)
+        if timeout == UNTIL_HELD:
+            started = self.tmp / "run-started"
+            started.write_text("")
+            timeout = "60"
+            full_env.update(HELD_SINCE=str(started),
+                            HELD_FILE=str(self.agent.path / ".git" / "PR_PENDING"))
         full_env.update(env or {})
         args = argv if argv and argv[0] in ("gov-cleanup", "wait") else (
             mode, "--timeout", timeout, *argv)
@@ -511,7 +538,7 @@ class TestAChangeTheOwnerApproves:
             self, gate: Gate) -> None:
         tip = gate.change(GOVERNED)
         before = gate.lab.dev()
-        done = gate.run("--gov", timeout="3")
+        done = gate.run("--gov", timeout=UNTIL_HELD)
         out = done.stdout + done.stderr
         assert done.returncode == 0 and gate.state() == "governance_pending", out
         assert gate.pending() == f"gate-held:{BRANCH}"
@@ -520,7 +547,7 @@ class TestAChangeTheOwnerApproves:
 
     def test_run_again_after_the_approval_it_finishes(self, gate: Gate) -> None:
         tip = gate.change(GOVERNED)
-        assert gate.run("--gov", timeout="3").returncode == 0
+        assert gate.run("--gov", timeout=UNTIL_HELD).returncode == 0
         assert gate.owner.approve(tip).returncode == 0
         gate.lab.drain()
         assert gate.lab.dev() == tip
@@ -531,7 +558,7 @@ class TestAChangeTheOwnerApproves:
 
     def test_gov_cleanup_by_branch_name_finishes_it_too(self, gate: Gate) -> None:
         tip = gate.change(GOVERNED)
-        assert gate.run("--gov", timeout="3").returncode == 0
+        assert gate.run("--gov", timeout=UNTIL_HELD).returncode == 0
         refused = gate.run("gov-cleanup", BRANCH)
         assert refused.returncode == 1 and gate.state() == "failed_not_merged"
         assert BRANCH in gate.local_branches() and gate.pending() == f"gate-held:{BRANCH}"
@@ -546,7 +573,7 @@ class TestAChangeTheOwnerApproves:
         """Approved, and then the trunk moves before the worker merges it. The run
         made again rebases and pushes, and the worker merges on the approval it has."""
         tip = gate.change(GOVERNED)
-        assert gate.run("--gov", timeout="3").returncode == 0
+        assert gate.run("--gov", timeout=UNTIL_HELD).returncode == 0
         theirs = gate.move_dev({"docs/other.md": "theirs\n"})
         assert gate.owner.approve(tip).returncode == 0
         gate.lab.drain()
@@ -564,7 +591,7 @@ class TestAChangeTheOwnerApproves:
             self, gate: Gate) -> None:
         gate.change(GOVERNED)
         gate.agent.git("remote", "set-url", "github", str(gate.tmp / "owner" / "gone.git"))
-        done = gate.run("--gov", timeout="3")
+        done = gate.run("--gov", timeout=UNTIL_HELD)
         out = done.stdout + done.stderr
         assert done.returncode == 0 and gate.state() == "governance_pending", out
         assert f"git fetch origin {BRANCH} && git diff origin/dev...FETCH_HEAD" in out
@@ -573,7 +600,7 @@ class TestAChangeTheOwnerApproves:
     def test_with_no_github_credential_nothing_is_sent_there(self, gate: Gate) -> None:
         before = gate.on_github()
         gate.change(GOVERNED)
-        done = gate.run("--gov", timeout="3", env={"HG_GITHUB_TOKEN": ""})
+        done = gate.run("--gov", timeout=UNTIL_HELD, env={"HG_GITHUB_TOKEN": ""})
         out = done.stdout + done.stderr
         assert done.returncode == 0 and gate.state() == "governance_pending", out
         assert "no GitHub credential here" in out and "git diff origin/dev...FETCH_HEAD" in out
@@ -884,7 +911,7 @@ class TestARunMadeAgainKeepsItsCommit:
             self, gate: Gate) -> None:
         gate.change({**GOVERNED, **OLD_MANIFEST})
         env = _with_manifest(gate)
-        assert gate.run("--gov", timeout="3", env=env).returncode == 0
+        assert gate.run("--gov", timeout=UNTIL_HELD, env=env).returncode == 0
         shown = gate.at_origin()
         assert gate.owner.approve(shown).returncode == 0
         gate.lab.drain()
@@ -897,7 +924,7 @@ class TestARunMadeAgainKeepsItsCommit:
     def test_one_approval_carries_over_a_rebase_with_the_manifest_step_on(self, gate: Gate) -> None:
         gate.change({**GOVERNED, **OLD_MANIFEST})
         env = _with_manifest(gate)
-        assert gate.run("--gov", timeout="3", env=env).returncode == 0
+        assert gate.run("--gov", timeout=UNTIL_HELD, env=env).returncode == 0
         shown = gate.at_origin()
         gate.move_dev({"docs/other.md": "theirs\n"})
         assert gate.owner.approve(shown).returncode == 0
@@ -914,7 +941,7 @@ class TestWhatOriginSTrunkAlreadyHolds:
         """Against a trunk that holds it, the branch changes nothing; that is not the
         same as a change no owner has to approve."""
         tip = gate.change(GOVERNED)
-        assert gate.run("--gov", timeout="3").returncode == 0
+        assert gate.run("--gov", timeout=UNTIL_HELD).returncode == 0
         assert gate.owner.approve(tip).returncode == 0
         gate.lab.drain()
         gate.agent.git("fetch", "--quiet", "origin")
@@ -926,7 +953,7 @@ class TestWhatOriginSTrunkAlreadyHolds:
     def test_run_again_after_the_trunk_moved_past_the_merge_it_records_its_own_commit(
             self, gate: Gate) -> None:
         tip = gate.change(GOVERNED)
-        assert gate.run("--gov", timeout="3").returncode == 0
+        assert gate.run("--gov", timeout=UNTIL_HELD).returncode == 0
         assert gate.owner.approve(tip).returncode == 0
         gate.lab.drain()
         on_github = gate.on_github()[f"refs/heads/{BRANCH}"]
@@ -949,7 +976,7 @@ class TestWhatOriginSTrunkAlreadyHolds:
         after the merge and the worker judges that: the word about the merged commit is
         gone. This checkout's record of what it pushed still says how it got there."""
         tip = gate.change(GOVERNED)
-        assert gate.run("--gov", timeout="3").returncode == 0
+        assert gate.run("--gov", timeout=UNTIL_HELD).returncode == 0
         assert gate.owner.approve(tip).returncode == 0
         gate.lab.drain()
         worker.leave_result(gate.lab.config(), BRANCH, "9" * 40, worker.Outcome("red", "a later push"))
@@ -961,7 +988,7 @@ class TestWhatOriginSTrunkAlreadyHolds:
     def test_in_a_checkout_with_no_record_of_the_push_the_worker_s_word_is_enough(
             self, gate: Gate) -> None:
         tip = gate.change(GOVERNED)
-        assert gate.run("--gov", timeout="3").returncode == 0
+        assert gate.run("--gov", timeout=UNTIL_HELD).returncode == 0
         assert gate.owner.approve(tip).returncode == 0
         gate.lab.drain()
         (gate.agent.path / ".git" / "AUTOPR_GATE_PUSHED").unlink()
@@ -1072,7 +1099,7 @@ class TestNothingThisCheckoutDidNotPutThereIsReplacedOrRemoved:
 
     def test_origin_s_branch_is_not_removed_once_somebody_has_pushed_onto_it(self, gate: Gate) -> None:
         tip = gate.change(GOVERNED)
-        assert gate.run("--gov", timeout="3").returncode == 0
+        assert gate.run("--gov", timeout=UNTIL_HELD).returncode == 0
         assert gate.owner.approve(tip).returncode == 0
         gate.lab.drain()
         newer = self._another_clone_pushes(gate, {"more.txt": "more\n"}, f"origin/{BRANCH}")
@@ -1141,7 +1168,7 @@ class TestNothingThisCheckoutDidNotPutThereIsReplacedOrRemoved:
         theirs = scratch.commit({"x.txt": "x\n"}, "somebody's branch of the same name")
         scratch.git("push", "--quiet", str(gate.github), f"HEAD:refs/heads/{BRANCH}")
         gate.change(GOVERNED)
-        done = gate.run("--gov", timeout="3")
+        done = gate.run("--gov", timeout=UNTIL_HELD)
         out = done.stdout + done.stderr
         assert done.returncode == 0 and gate.state() == "governance_pending", out
         assert gate.on_github()[f"refs/heads/{BRANCH}"] == theirs
@@ -1154,7 +1181,7 @@ class TestNothingThisCheckoutDidNotPutThereIsReplacedOrRemoved:
         before = gate.on_github()
         gate.change(GOVERNED)
         gate.agent.git("remote", "set-url", "--push", "github", "git@example.invalid:elsewhere.git")
-        done = gate.run("--gov", timeout="3")
+        done = gate.run("--gov", timeout=UNTIL_HELD)
         out = done.stdout + done.stderr
         assert done.returncode == 0 and gate.state() == "governance_pending", out
         assert "pushes to an address that is not GitHub's" in out
@@ -1385,7 +1412,7 @@ class TestAutoPrSOwnChecksBeforeThePush:
 class TestTheGateFileOutlivesEveryExitWhileAChangeIsHeld:
     def _held(self, gate: Gate) -> str:
         tip = gate.change(GOVERNED)
-        assert gate.run("--gov", timeout="3").returncode == 0
+        assert gate.run("--gov", timeout=UNTIL_HELD).returncode == 0
         assert gate.pending() == f"gate-held:{BRANCH}"
         return tip
 
@@ -1483,7 +1510,7 @@ class TestTheOwnerIsShownTheRightThing:
         """The lookup matches a branch name by its beginning."""
         gate.change(GOVERNED)
         open_for_another = json.dumps([{"number": 77, "head": {"ref": BRANCH + "-part-two", "sha": "f" * 40}}])
-        done = gate.run("--gov", timeout="3", answers=[
+        done = gate.run("--gov", timeout=UNTIL_HELD, answers=[
             {"match": "POST", "code": 201, "body": json.dumps({"number": 55})},
             {"match": "GET", "code": 200, "body": open_for_another}])
         assert "pull/55" in done.stdout and "pull/77" not in done.stdout
@@ -1492,7 +1519,7 @@ class TestTheOwnerIsShownTheRightThing:
     def test_this_branch_s_open_pull_request_is_used_again(self, gate: Gate) -> None:
         tip = gate.change(GOVERNED)
         mine = json.dumps([{"number": 77, "head": {"ref": BRANCH, "sha": tip}}])
-        done = gate.run("--gov", timeout="3", answers=[{"match": "GET", "code": 200, "body": mine}])
+        done = gate.run("--gov", timeout=UNTIL_HELD, answers=[{"match": "GET", "code": 200, "body": mine}])
         assert "pull/77" in done.stdout
         assert [c for c in gate.asked_github() if c["method"] == "POST"] == []
 
@@ -1507,7 +1534,7 @@ class TestTheOwnerIsShownTheRightThing:
         (gate.bindir / "curl").chmod(0o755)
         refused = [{"match": "POST", "code": 422, "body": json.dumps({"message": "Draft pull requests are not supported"})},
                    {"match": "GET", "code": 200, "body": "[]"}]
-        done = gate.run("--gov", timeout="3", env={"CURL_FIXTURES_NO_DRAFT": json.dumps(refused)})
+        done = gate.run("--gov", timeout=UNTIL_HELD, env={"CURL_FIXTURES_NO_DRAFT": json.dumps(refused)})
         posts = [json.loads(c["data"]) for c in gate.asked_github() if c["method"] == "POST"]
         assert [p.get("draft", False) for p in posts] == [True, False], posts
         assert posts[1]["body"].startswith("**For reading only: do not merge this pull request.**")
@@ -1543,7 +1570,7 @@ class TestTheOwnerIsShownTheRightThing:
 
     def test_a_governed_path_whose_name_is_not_ascii_is_seen_as_governed(self, gate: Gate) -> None:
         gate.change({"gov/naïve.md": "rules\n"})
-        done = gate.run("--gov", timeout="3")
+        done = gate.run("--gov", timeout=UNTIL_HELD)
         assert gate.state() == "governance_pending", done.stdout + done.stderr
 
     def test_a_github_that_does_not_answer_does_not_hold_the_run_past_its_time(self, gate: Gate) -> None:
@@ -1666,7 +1693,7 @@ class TestTheCleanupCannotChangeWhatWasDecided:
 
     def test_the_same_for_gov_cleanup(self, gate: Gate) -> None:
         tip = gate.change(GOVERNED)
-        assert gate.run("--gov", timeout="3").returncode == 0
+        assert gate.run("--gov", timeout=UNTIL_HELD).returncode == 0
         assert gate.owner.approve(tip).returncode == 0
         gate.lab.drain()
         (gate.agent.path / "GOVERNED.md").write_text("changed again, not committed\n")
@@ -1691,7 +1718,7 @@ class TestTheCleanupCannotChangeWhatWasDecided:
 
     def test_a_cleanup_that_fails_outright_after_gov_cleanup_saw_the_merge(self, gate: Gate) -> None:
         tip = gate.change(GOVERNED)
-        assert gate.run("--gov", timeout="3").returncode == 0
+        assert gate.run("--gov", timeout=UNTIL_HELD).returncode == 0
         assert gate.owner.approve(tip).returncode == 0
         gate.lab.drain()
         self._git_that_fails_in_the_cleanup(gate).touch()
@@ -1771,7 +1798,7 @@ def _held_signed(gate: Gate) -> str:
     """A governed, signed-off change, pushed and held for the owner, its draft on GitHub."""
     gate.agent.start(BRANCH)
     tip = gate.agent.commit(GOVERNED, "a change\n\nSigned-off-by: A Tester <tester@example.invalid>")
-    done = gate.run("--gov", timeout="3")
+    done = gate.run("--gov", timeout=UNTIL_HELD)
     assert gate.state() == "governance_pending", done.stdout + done.stderr
     assert gate.at_origin() == tip and gate.pending() == f"gate-held:{BRANCH}"
     return tip
@@ -1824,7 +1851,7 @@ class TestANewCommitThatCannotBePushedIsFoundOutAfterTheOldOneIsGone:
         (hooks / "pre-push").chmod(0o755)
         gate.agent.git("config", "core.hooksPath", str(hooks))
         gate.agent.git("commit", "--quiet", "--amend", "-m", "reworded, the sign-off forgotten")
-        done = gate.run("--gov", timeout="3")
+        done = gate.run("--gov", timeout=UNTIL_HELD)
         out = done.stdout + done.stderr
         assert done.returncode == 1 and gate.state() == "gate_push_refused", out
         assert "a hook of this checkout refused the push" in out
@@ -1838,7 +1865,7 @@ class TestANewCommitThatCannotBePushedIsFoundOutAfterTheOldOneIsGone:
         # The sign-off added, the run made again replaces the commit that was put back:
         # it is this checkout's, though the last push this checkout tried was another.
         gate.agent.git("commit", "--quiet", "--amend", "-s", "--no-edit")
-        again = gate.run("--gov", timeout="3")
+        again = gate.run("--gov", timeout=UNTIL_HELD)
         assert gate.state() == "governance_pending", again.stdout + again.stderr
         assert gate.at_origin() == gate.agent.sha() != old
 
@@ -1850,7 +1877,7 @@ class TestANewCommitThatCannotBePushedIsFoundOutAfterTheOldOneIsGone:
             [REAL_GIT, "-C", str(gate.agent.path), "hash-object", "-t", "commit", "-w", "--stdin",
              "--literally"], input=raw, capture_output=True, text=True, check=True).stdout.strip()
         gate.agent.git("reset", "--quiet", "--hard", bad)
-        done = gate.run("--gov", timeout="3")
+        done = gate.run("--gov", timeout=UNTIL_HELD)
         out = done.stdout + done.stderr
         assert done.returncode == 1 and gate.state() == "gate_push_refused", out
         assert "origin refused the push" in out and "is back at" in out
@@ -1862,7 +1889,7 @@ class TestAReplaceThatWasNotFinishedIsNotAChangeWithdrawn:
         _held_signed(gate)
         new = _reworded(gate)
         shim = _shim(gate, f"if [[ {PLAIN_PUSH} ]]; then {NO_ANSWER}; fi")
-        done = gate.run("--gov", timeout="3")
+        done = gate.run("--gov", timeout=UNTIL_HELD)
         out = done.stdout + done.stderr
         assert done.returncode == 1 and gate.state() == "failed_gate_unreachable", out
         assert f"origin now has NO branch {BRANCH}" in out, "the report says what origin was left with"
@@ -1877,7 +1904,7 @@ class TestAReplaceThatWasNotFinishedIsNotAChangeWithdrawn:
         _held_signed(gate)
         new = _reworded(gate)
         shim = _shim(gate, f"if [[ {PLAIN_PUSH} ]]; then kill -9 $PPID; exit 1; fi")
-        gate.run("--gov", timeout="3")
+        gate.run("--gov", timeout=UNTIL_HELD)
         assert gate.at_origin() == "" and gate.pending() == f"gate-held:{BRANCH}"
         shim.unlink()
         _not_called_withdrawn(gate)
@@ -1895,7 +1922,7 @@ class TestAReplaceThatWasNotFinishedIsNotAChangeWithdrawn:
             f'if [[ {PLAIN_PUSH} ]]; then echo "$*" >> "{pushes}"; fi\n'
             f'if [[ {REMOVAL} ]]; then {REAL_GIT} "$@"; '
             'echo "fatal: the remote end hung up unexpectedly" >&2; exit 128; fi'))
-        done = gate.run("--gov", timeout="3")
+        done = gate.run("--gov", timeout=UNTIL_HELD)
         assert done.returncode == 1 and gate.state() == "failed_gate_unreachable", done.stdout
         assert gate.at_origin() == "" and not pushes.exists()
         shim.unlink()
@@ -1909,7 +1936,7 @@ class TestAReplaceThatWasNotFinishedIsNotAChangeWithdrawn:
         old = _held_signed(gate)
         gitio.git(gate.lab.bare, "config", "receive.denyDeletes", "true")
         _reworded(gate)
-        done = gate.run("--gov", timeout="3")
+        done = gate.run("--gov", timeout=UNTIL_HELD)
         assert done.returncode == 1 and gate.state() == "gate_push_refused", done.stdout + done.stderr
         assert gate.at_origin() == old and _replacing(gate) == ""
 
@@ -1970,7 +1997,7 @@ class TestAPushThatLandedAndWasNotRecorded:
         (gate.agent.path / ".git" / "AUTOPR_GATE_PUSHED").unlink()
         theirs = gate.at_origin()
         _reworded(gate)
-        done = gate.run("--gov", timeout="3")
+        done = gate.run("--gov", timeout=UNTIL_HELD)
         assert done.returncode == 1 and gate.state() == "push_rejected_diverged", done.stdout
         assert gate.at_origin() == theirs
 
