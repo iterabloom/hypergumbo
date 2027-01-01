@@ -23,8 +23,10 @@ to ``--report`` when given. Exit 0 when every comparison agrees at every level,
 1 when one does not, 2 on a usage or run failure.
 
 THE SURVEY COMMAND is this interpreter's ``hypergumbo_core``, so in a linked
-worktree set ``PYTHONPATH`` to its packages. A survey of a large repository
-takes minutes and gigabytes: run one at a time and never beside a test run.
+worktree set ``PYTHONPATH`` to its packages. The type-checker backends that
+``scripts/lib/plain_map.py`` names are off unless their variable is set. A
+survey of a large repository takes minutes and gigabytes: run one at a time
+and never beside a test run.
 """
 from __future__ import annotations
 
@@ -38,6 +40,9 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any, Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from plain_map import plain_map
 
 from hypergumbo_core import survey_comparison as levels
 
@@ -182,6 +187,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.max_seeds is not None and args.max_seeds < 1:
         print("--max-seeds must be at least 1", file=sys.stderr)
         return 2
+    plain_map()
     return int(args.func(args))
 
 

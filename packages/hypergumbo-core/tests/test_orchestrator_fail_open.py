@@ -33,6 +33,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from hypergumbo_core import pool_threads as _pool_threads
 from hypergumbo_core.analyze import all_analyzers as _all_analyzers
 from hypergumbo_core.analyze import registry as _analyzer_registry_mod
 from hypergumbo_core.analyze.base import AnalysisResult, MemoryPressureError
@@ -292,7 +293,7 @@ class TestMemoryExhaustionIsNotContained:
             return _healthy_analysis_result("queued")
 
         _analyzer_registry_mod._discovered = True
-        monkeypatch.setattr(_all_analyzers.os, "cpu_count", lambda: 1)
+        monkeypatch.setattr(_pool_threads.os, "cpu_count", lambda: 1)
         with pytest.raises(MemoryPressureError):
             _all_analyzers.run_all_analyzers(tmp_path)
         assert started == ["oom-first"]
@@ -329,7 +330,7 @@ class TestMemoryExhaustionIsNotContained:
             return _healthy_analysis_result("queued")
 
         _analyzer_registry_mod._discovered = True
-        monkeypatch.setattr(_all_analyzers.os, "cpu_count", lambda: 1)
+        monkeypatch.setattr(_pool_threads.os, "cpu_count", lambda: 1)
         monkeypatch.setattr(concurrent.futures.Future, "result", _late)
         with pytest.raises(MemoryPressureError):
             _all_analyzers.run_all_analyzers(tmp_path)

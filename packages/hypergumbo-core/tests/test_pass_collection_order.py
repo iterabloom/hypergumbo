@@ -30,6 +30,7 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core import pool_threads as _pool_threads
 from hypergumbo_core.analyze import all_analyzers as _all_analyzers
 from hypergumbo_core.analyze import registry as _analyzer_registry_mod
 from hypergumbo_core.analyze.base import AnalysisResult
@@ -59,8 +60,7 @@ def _isolate_registries(monkeypatch):
     _analyzer_registry_mod._ANALYZER_REGISTRY.clear()
     _analyzer_registry_mod._discovered = True
     _linker_registry_mod._LINKER_REGISTRY.clear()
-    monkeypatch.setattr(_all_analyzers.os, "cpu_count", lambda: 4)
-    monkeypatch.setattr(_linker_registry_mod.os, "cpu_count", lambda: 4)
+    monkeypatch.setattr(_pool_threads.os, "cpu_count", lambda: 4)
     yield
     _analyzer_registry_mod._ANALYZER_REGISTRY.clear()
     _analyzer_registry_mod._ANALYZER_REGISTRY.update(saved_analyzers)
