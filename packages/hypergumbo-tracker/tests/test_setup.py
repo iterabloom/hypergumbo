@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import textwrap
@@ -62,6 +63,7 @@ from hypergumbo_tracker.setup import (
     _git_https_url,
     _head_sha,
     _human_install_lines,
+    _HUMAN_HTRAC,
     _HUMAN_VENV,
     _detect_shared_group,
     authoritative_config,
@@ -4099,7 +4101,7 @@ class TestCmdSetup:
         captured = capsys.readouterr()
         # Shim is printed with copy-paste commands
         assert "htrac setup" in captured.out
-        assert "htrac tui" in captured.out
+        assert f"htrac --tracker-root {root} tui" in captured.out
 
     def test_agent_prompt_accept(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -4245,7 +4247,7 @@ class TestGenerateHumanShim:
         shim = generate_human_shim(root)
         assert f"cd {tmp_path}" in shim
         assert "htrac setup" in shim
-        assert "htrac tui" in shim
+        assert f"{_HUMAN_HTRAC} --tracker-root {root} tui" in shim
 
     def test_shim_never_points_the_human_at_a_venv_in_the_checkout(
         self, tmp_path: Path
@@ -4285,7 +4287,8 @@ class TestGenerateHumanShim:
         # Every invocation is an absolute path into the human's own copy.
         for line in shim.splitlines():
             if "htrac " in line and not line.lstrip().startswith("#"):
-                assert "~/.local/share/hypergumbo-tracker/bin/htrac" in line, line
+                assert "~/.local/share/hypergumbo-tracker/bin/htrac" in line or line.startswith(
+                    _HUMAN_HTRAC), line
 
     def test_shim_with_shared_group(self, tmp_path: Path) -> None:
         """Shim includes group fix commands when shared group is detected."""
@@ -4348,18 +4351,14 @@ class TestGenerateHumanShim:
         assert "chmod o+rx" not in shim
 
     def test_shim_tui_shortcut(self, tmp_path: Path) -> None:
-        """TUI shortcut combines cd and htrac tui."""
+        """The TUI line is the human's own htrac, with the tracker named."""
         root = tmp_path / ".agent"
         (root / "tracker" / ".ops").mkdir(parents=True)
         home_dir = tmp_path
         with patch("hypergumbo_tracker.setup.Path.home", return_value=home_dir):
             shim = generate_human_shim(root)
-        # TUI line chains cd and the human's own htrac -- never a `source`.
-        tui_line = next(l for l in shim.splitlines() if "htrac tui" in l)
-        assert f"cd {tmp_path}" in tui_line
-        assert "~/.local/share/hypergumbo-tracker/bin/htrac tui" in tui_line
-        assert "source" not in tui_line
-        assert "htrac tui" in tui_line
+        tui_line = next(l for l in shim.splitlines() if l.endswith(" tui"))
+        assert tui_line == f"{_HUMAN_HTRAC} --tracker-root {root} tui"
 
     def test_shim_no_ops_dirs(self, tmp_path: Path) -> None:
         """Shim works even when no .ops directories exist yet."""
@@ -4367,7 +4366,7 @@ class TestGenerateHumanShim:
         root.mkdir()
         shim = generate_human_shim(root)
         assert "htrac setup" in shim
-        assert "htrac tui" in shim
+        assert f"{_HUMAN_HTRAC} --tracker-root {root} tui" in shim
 
     def test_shim_with_git_root(self, tmp_path: Path) -> None:
         """Shim uses the git root when a .git directory exists."""
@@ -4962,78 +4961,93 @@ class TestHumanInstallBlock:
         assert "tok3n" not in _sanitize_remote(dirty)
         assert _sanitize_remote(dirty) == "https://codeberg.org/org/repo.git"
 
-    def test_scp_style_ssh_remote_becomes_https(self, tmp_path: Path) -> None:
-        with patch("hypergumbo_tracker.setup.subprocess.run") as run:
-            run.return_value = MagicMock(
-                returncode=0, stdout="git@github.com:org/repo.git\n"
-            )
-            assert _git_https_url(tmp_path) == "https://github.com/org/repo"
+    @staticmethod
+    def _repo(path: Path, **remotes: str) -> Path:
+        path.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", "-q", str(path)], check=True)  # noqa: S607
+        for name, url in remotes.items():
+            subprocess.run(["git", "-C", str(path), "remote", "add", name, url], check=True)  # noqa: S607
+        return path
 
-    def test_https_remote_passes_through_without_dot_git(
-        self, tmp_path: Path
-    ) -> None:
-        with patch("hypergumbo_tracker.setup.subprocess.run") as run:
-            run.return_value = MagicMock(
-                returncode=0, stdout="https://github.com/org/repo.git\n"
-            )
-            assert _git_https_url(tmp_path) == "https://github.com/org/repo"
+    @pytest.mark.parametrize("url", [
+        "git@github.com:org/repo.git", "https://github.com/org/repo.git",
+        "ssh://git@github.com/org/repo", "https://user:tok3n@github.com/org/repo.git",
+    ])
+    def test_a_public_origin_becomes_https(self, tmp_path: Path, url: str) -> None:
+        assert _git_https_url(self._repo(tmp_path, origin=url)) == "https://github.com/org/repo"
 
-    def test_no_remote_yields_none(self, tmp_path: Path) -> None:
-        with patch("hypergumbo_tracker.setup.subprocess.run") as run:
-            run.return_value = MagicMock(returncode=1, stdout="")
-            assert _git_https_url(tmp_path) is None
+    def test_a_self_hosted_origin_gives_way_to_a_public_remote(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path, origin="git@box:srv/repo.git",
+                          public="https://gitlab.com/org/repo.git")
+        assert _git_https_url(repo) == "https://gitlab.com/org/repo"
 
-    def test_empty_remote_yields_none(self, tmp_path: Path) -> None:
-        with patch("hypergumbo_tracker.setup.subprocess.run") as run:
-            run.return_value = MagicMock(returncode=0, stdout="\n")
-            assert _git_https_url(tmp_path) is None
+    def test_no_public_remote_yields_none(self, tmp_path: Path) -> None:
+        assert _git_https_url(self._repo(tmp_path, origin="/srv/git/repo.git")) is None
+        assert _git_https_url(tmp_path / "no-repository") is None
 
     def test_head_sha_read_and_failure(self, tmp_path: Path) -> None:
-        with patch("hypergumbo_tracker.setup.subprocess.run") as run:
-            run.return_value = MagicMock(returncode=0, stdout="abc123\n")
-            assert _head_sha(tmp_path) == "abc123"
-            run.return_value = MagicMock(returncode=1, stdout="")
-            assert _head_sha(tmp_path) is None
+        repo = self._repo(tmp_path)
+        assert _head_sha(repo) is None
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=a", "-c", "user.email=a@b",  # noqa: S607
+                        "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        assert re.fullmatch(r"[0-9a-f]{40}", _head_sha(repo) or "")
 
-    def test_block_falls_back_to_pypi_without_a_repo(self, tmp_path: Path) -> None:
-        lines = "\n".join(_human_install_lines(None, tmp_path / "pkg"))
-        assert f"{_HUMAN_VENV}/bin/pip install hypergumbo-tracker" in lines
-        assert "git+" not in lines
+    @staticmethod
+    def _tracker_in(project: Path) -> Path:
+        package = project / "src" / "hypergumbo_tracker"
+        package.mkdir(parents=True)
+        (project / "pyproject.toml").write_text("")
+        return package
 
-    def test_block_pins_a_placeholder_not_a_trusted_sha(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_checkout_of_the_tracker_gives_its_own_address(self, tmp_path: Path) -> None:
         """The SHA is a suggestion to verify, never an instruction to trust."""
-        with (
-            patch(
-                "hypergumbo_tracker.setup._git_https_url",
-                return_value="https://github.com/org/repo",
-            ),
-            patch("hypergumbo_tracker.setup._head_sha", return_value="deadbeef"),
-        ):
-            lines = "\n".join(
-                _human_install_lines(tmp_path, tmp_path / "packages" / "p" / "src" / "m")
-            )
-        assert "<REVIEWED-SHA>" in lines
+        repo = self._repo(tmp_path, origin="https://github.com/org/repo")
+        package = self._tracker_in(repo / "packages" / "p")
+        with patch("hypergumbo_tracker.setup._head_sha", return_value="deadbeef"):
+            lines = "\n".join(_human_install_lines(repo, package))
+        source = '"git+https://github.com/org/repo@<REVIEWED-SHA>#subdirectory=packages/p"'
+        assert f"\npipx install --force {source}\n" in lines
+        assert f"\n{_HUMAN_VENV}/bin/pip install {source}\n" in lines
         assert "deadbeef" in lines
         assert "on trust" in lines
-        assert "#subdirectory=packages/p" in lines
 
-    def test_block_omits_subdirectory_when_package_is_outside_the_repo(
-        self, tmp_path: Path
+    def test_any_other_repository_gets_the_released_package(self, tmp_path: Path) -> None:
+        """Its own address would install that repository as the tracker."""
+        repo = self._repo(tmp_path / "repo", origin="https://github.com/org/repo")
+        elsewhere = self._tracker_in(tmp_path / "elsewhere")
+        in_its_venv = repo / ".venv" / "lib" / "site-packages" / "hypergumbo_tracker"
+        for where, package in ((repo, elsewhere), (repo, in_its_venv), (None, elsewhere)):
+            lines = "\n".join(_human_install_lines(where, package))
+            assert '\npipx install --force "hypergumbo-tracker"\n' in lines
+            assert f'\n{_HUMAN_VENV}/bin/pip install "hypergumbo-tracker"\n' in lines
+            assert "git+" not in lines
+
+    @pytest.mark.parametrize("route", ["pipx", "venv"])
+    def test_each_route_as_printed_leaves_htrac_on_the_same_path(
+        self, tmp_path: Path, route: str
     ) -> None:
-        with (
-            patch(
-                "hypergumbo_tracker.setup._git_https_url",
-                return_value="https://github.com/org/repo",
-            ),
-            patch("hypergumbo_tracker.setup._head_sha", return_value=None),
-        ):
-            lines = "\n".join(
-                _human_install_lines(tmp_path, Path("/elsewhere/src/mod"))
-            )
-        assert "#subdirectory=" not in lines
-        assert "<REVIEWED-SHA>" in lines
+        """Run in a clean home with stand-ins for ``pipx`` and ``python3``
+        that install what the real ones do: nothing is downloaded."""
+        lines = [ln for ln in _human_install_lines(None, tmp_path) if ln[:1] not in ("", "#")]
+        chosen = [ln for ln in lines if ln.startswith("pipx ") == (route == "pipx")]
+        home, stand_ins = tmp_path / "home", tmp_path / "bin"
+        home.mkdir()
+        stand_ins.mkdir()
+        put = 'printf "#!/bin/sh\\necho it runs\\n" > "$1" && chmod +x "$1"'
+        (stand_ins / "pipx").write_text(
+            '#!/bin/sh\nmkdir -p ~/.local/bin\nset -- ~/.local/bin/htrac\n' + put)
+        (stand_ins / "python3").write_text(
+            '#!/bin/sh\nd=$3\nmkdir -p "$d/bin"\nset -- "$d/bin/htrac"\n' + put
+            + '\nset -- "$d/bin/pip"\n' + put)
+        for made in stand_ins.iterdir():
+            made.chmod(0o755)
+        env = {"HOME": str(home), "PATH": f"{stand_ins}:/usr/bin:/bin"}
+        for _again in range(2):
+            subprocess.run(["sh", "-ec", "\n".join(chosen)], check=True, env=env,  # noqa: S607
+                           capture_output=True)
+            ran = subprocess.run(["sh", "-c", f"{_HUMAN_HTRAC} --version"], check=True,  # noqa: S607
+                                 env=env, capture_output=True, text=True)
+            assert ran.stdout == "it runs\n"
 
 
 class TestStickyDirectoriesAreNotWritableByOthers:

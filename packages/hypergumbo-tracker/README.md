@@ -76,6 +76,14 @@ pattern is a person.
    install serves repositories set up at different versions. A repository
    that develops the tracker itself keeps an editable install; that is a
    development setup.
+
+   Run `htrac setup` once from that copy in the agent's checkout. It offers to
+   save the tracker's place in the person's own settings
+   (`~/.config/hypergumbo-tracker/config.yaml`, key `default_root`), and from
+   then on `htrac` finds it from the person's home, or any directory with no
+   tracker here or above. Run by the agent and declined, `htrac setup` prints
+   the whole recipe, with `pipx` and without it. In a repository that develops
+   the tracker, a copy older than the checkout's says so in one line.
 2. **The config under `/etc`.** Host-protected mode ([Where the config comes
    from](#where-the-config-comes-from)) keeps each repository's config in a
    directory root owns, so no repository account, the agent's included, can

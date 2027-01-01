@@ -1982,6 +1982,24 @@ modules:
       primitive: builtins.open[w]
       family: fs_write
       count: 2
+  hypergumbo_tracker.default_root:
+    sites:
+    - function: save
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      zone: user_config
+      commands:
+      - tracker:setup
+      purpose: the directory of the account's own settings file
+    - function: save
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      zone: user_config
+      commands:
+      - tracker:setup
+      purpose: set default_root in the per-user settings ($XDG_CONFIG_HOME/hypergumbo-tracker/config.yaml)
   hypergumbo_tracker.embeddings:
     zone: dev_zone
     commands:
@@ -2556,18 +2574,12 @@ modules:
       target: git status --porcelain; git config --global --add safe.directory <repo>
       purpose: add the repo to git's safe.directory when ownership differs (writes the user's
         global git config)
-    - function: _git_https_url
+    - function: _git_lines
       primitive: subprocess.run
       family: process
       count: 1
-      target: git -C <repo> remote get-url origin
-      purpose: derive the forge URL
-    - function: _head_sha
-      primitive: subprocess.run
-      family: process
-      count: 1
-      target: git -C <repo> rev-parse HEAD
-      purpose: read HEAD
+      target: git -C <repo> remote | remote get-url <name> | rev-parse HEAD
+      purpose: find the address and commit the printed install recipe names
     - function: _install_shim
       primitive: '*.chmod'
       family: fs_write

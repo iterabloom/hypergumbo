@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import functools
 import json
 import os
 import subprocess  # nosec B404 — needed for `screen -Q` query
@@ -197,6 +198,63 @@ def _locate_tracker_root(start: Path | None = None) -> Path | None:
         current = parent
 
 
+#: Commands that make a tracker, or that git runs in the repository at hand:
+#: the saved default tracker is not for them.
+_HERE_ONLY = frozenset({"init", "setup", "migrate", "git-hook", "textconv"})
+
+
+def _use_default_root(args: argparse.Namespace) -> None:
+    """Outside any checkout, take the tracker this account saved
+    (``default_root``), as if it had been given with ``--tracker-root``."""
+    if args.tracker_root or args.command in _HERE_ONLY or _locate_tracker_root() is not None:
+        return
+    from hypergumbo_tracker.default_root import DefaultRootError, saved
+
+    try:
+        root = saved()
+    except DefaultRootError as e:
+        print(f"error: {e}", file=sys.stderr)
+        raise SystemExit(EXIT_USER_ERROR) from e
+    if root is not None:
+        args.tracker_root = str(root)
+
+
+@functools.lru_cache(maxsize=None)
+def _say_when_behind(root: Path) -> None:
+    """Say once that this copy is older than the checkout's tracker."""
+    from hypergumbo_tracker.default_root import behind
+
+    notice = behind(root)
+    if notice is not None:
+        print(notice, file=sys.stderr)
+
+
+def _offer_default_root(root: Path) -> None:
+    """Ask the person running ``setup`` whether ``htrac`` should use this
+    tracker outside any checkout. Asks nothing when it already does."""
+    from hypergumbo_tracker.default_root import DefaultRootError, save, saved
+
+    try:
+        now = saved()
+    except DefaultRootError as e:
+        now = None
+        print(f"note: {e}", file=sys.stderr)
+    if now == root.resolve():
+        return
+    instead = f" (now: {now})" if now else ""
+    try:
+        answer = input(
+            f"Use this tracker when you run htrac outside any checkout{instead}? [Y/n] "
+        ).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return
+    if answer in ("", "y", "yes"):
+        try:
+            print(f"Saved in {save(root)}.")
+        except (DefaultRootError, OSError) as e:
+            print(f"error: not saved: {e}", file=sys.stderr)
+
+
 def _find_tracker_root(start: Path | None = None) -> Path:
     """Find the .agent/ directory by walking up from start (or cwd).
 
@@ -206,7 +264,11 @@ def _find_tracker_root(start: Path | None = None) -> Path:
     found = _locate_tracker_root(start)
     if found is not None:
         return found
-    print("error: no .agent/ directory found. Run 'init' first.", file=sys.stderr)
+    print(
+        "error: no .agent/ directory found. Run 'init' first, or, for a tracker in "
+        "another directory, run 'htrac setup' there once and let it save the place.",
+        file=sys.stderr,
+    )
     raise SystemExit(EXIT_USER_ERROR)
 
 
@@ -2538,6 +2600,8 @@ def _cmd_setup(args: argparse.Namespace) -> int:
     else:
         text, _ = format_results(results)
         print(text)
+        if is_person(by) and sys.stdin.isatty():
+            _offer_default_root(root)
 
     # If there are errors, prompt before continuing (interactive only)
     errors = [r for r in results if r.status == "error"]
@@ -2628,6 +2692,7 @@ def _cmd_sync(args: argparse.Namespace) -> int:
     repo_root = Path(
         subprocess.run(  # nosec B603, B607
             ["git", "rev-parse", "--show-toplevel"],  # noqa: S607
+            cwd=args.tracker_root or None,
             capture_output=True,
             text=True,
             check=True,
@@ -3173,7 +3238,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--tracker-root", type=str, default=None,
-        help="Path to .agent/ directory (default: auto-discover)",
+        help="Path to .agent/ directory (default: the one here or above, else the one "
+        "'htrac setup' saved for your account)",
     )
     parser.add_argument(
         "--json", action="store_true", default=False,
@@ -4312,6 +4378,7 @@ def main(argv: list[str] | None = None) -> None:
     if not args.command:
         parser.print_help()
         raise SystemExit(EXIT_USER_ERROR)
+    _use_default_root(args)
 
     # Commands that don't need TrackerSet.
     # textconv comes FIRST: git calls it once per blob while rendering a diff,
@@ -4383,6 +4450,7 @@ def main(argv: list[str] | None = None) -> None:
 
     # Store resolved path for batch command's sub-dispatching
     args.tracker_root_resolved = str(tracker_root)
+    _say_when_behind(tracker_root)
 
     # Create TrackerSet with optional cache
     try:

@@ -3587,6 +3587,10 @@ def results_to_json(results: list[CheckResult]) -> dict[str, Any]:
 #: to their home -- expanding it here would bake in the agent's.
 _HUMAN_VENV = "~/.local/share/hypergumbo-tracker"
 
+#: Where both routes of the recipe put the person's ``htrac``: pipx links its
+#: commands there, and the other route makes the same link.
+_HUMAN_HTRAC = "~/.local/bin/htrac"
+
 
 def _sanitize_remote(url: str) -> str:
     """Strip any embedded ``user:password@`` from a remote URL.
@@ -3597,35 +3601,37 @@ def _sanitize_remote(url: str) -> str:
     return re.sub(r"//[^/@]*@", "//", url)
 
 
-def _git_https_url(repo_root: Path) -> str | None:
-    """``origin`` as an https URL suitable for ``pip install git+``, or None."""
+#: Hosts a person's account can install from with no account of its own there.
+_PUBLIC_FORGES = frozenset({"github.com", "gitlab.com"})
+
+
+def _git_lines(repo_root: Path, *args: str) -> list[str]:
+    """The output lines of a ``git`` query, or none when it fails."""
     try:
         out = subprocess.run(  # noqa: S603  # nosec B603, B607
-            ["git", "-C", str(repo_root), "remote", "get-url", "origin"],  # noqa: S607
+            ["git", "-C", str(repo_root), *args],  # noqa: S607
             capture_output=True, text=True, timeout=10, check=False,
         )
     except (OSError, subprocess.SubprocessError):  # pragma: no cover - env dependent
-        return None
-    if out.returncode != 0:
-        return None
-    url = _sanitize_remote(out.stdout.strip())
-    if not url:
-        return None
-    scp = re.match(r"^(?:ssh://)?git@([^:/]+)[:/](.+?)(?:\.git)?$", url)
-    if scp:
-        return f"https://{scp.group(1)}/{scp.group(2)}"
-    return re.sub(r"\.git$", "", url)
+        return []
+    return out.stdout.split() if out.returncode == 0 else []
+
+
+def _git_https_url(repo_root: Path) -> str | None:
+    """The https URL of the first remote on a public forge (``origin`` first),
+    suitable for ``pip install git+``, or None. ``origin`` can be a
+    self-hosted repository, which pip cannot read."""
+    remotes = sorted(_git_lines(repo_root, "remote"), key=lambda name: (name != "origin", name))
+    for remote in remotes:
+        for line in _git_lines(repo_root, "remote", "get-url", remote):
+            parts = re.match(r"^(?:\w+://)?(?:\w+@)?([^:/]+)[:/](.+?)(?:\.git)?$", _sanitize_remote(line))
+            if parts and parts[1] in _PUBLIC_FORGES:
+                return f"https://{parts[1]}/{parts[2]}"
+    return None
 
 
 def _head_sha(repo_root: Path) -> str | None:
-    try:
-        out = subprocess.run(  # noqa: S603  # nosec B603, B607
-            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],  # noqa: S607
-            capture_output=True, text=True, timeout=10, check=False,
-        )
-    except (OSError, subprocess.SubprocessError):  # pragma: no cover - env dependent
-        return None
-    return out.stdout.strip() or None if out.returncode == 0 else None
+    return next(iter(_git_lines(repo_root, "rev-parse", "HEAD")), None)
 
 
 def _human_install_lines(repo_root: Path | None, pkg_dir: Path) -> list[str]:
@@ -3647,29 +3653,36 @@ def _human_install_lines(repo_root: Path | None, pkg_dir: Path) -> list[str]:
         "# means. Run them from the agent's venv and that code is the agent's",
         "# to rewrite. This install is non-editable and lives under your home.",
     ]
-    url = _git_https_url(repo_root) if repo_root is not None else None
-    sha = _head_sha(repo_root) if repo_root is not None else None
-
-    lines.append(f"python3 -m venv {_HUMAN_VENV}")
-    lines.append(f"{_HUMAN_VENV}/bin/pip install --upgrade pip")
+    # From git only where the checkout develops the tracker: any other
+    # repository's address would install that repository.
+    source = "hypergumbo-tracker"
+    project = pkg_dir.resolve().parents[1]
+    url = None
+    if (repo_root is not None and (project / "pyproject.toml").is_file()
+            and project.is_relative_to(repo_root.resolve())):
+        url = _git_https_url(repo_root)
     if url is not None and repo_root is not None:
-        try:
-            subdir = pkg_dir.resolve().parents[1].relative_to(repo_root.resolve())
-            sub = f"#subdirectory={subdir}"
-        except ValueError:
-            sub = ""
-        lines.append(
-            f'{_HUMAN_VENV}/bin/pip install "git+{url}@<REVIEWED-SHA>{sub}"'
-        )
-        lines.append("")
+        sha = _head_sha(repo_root)
+        source = f"git+{url}@<REVIEWED-SHA>#subdirectory={project.relative_to(repo_root.resolve())}"
+        lines.append("#")
         lines.append("# Replace <REVIEWED-SHA> with a commit you have reviewed ON THE")
         lines.append("# FORGE. Pinning is what protects you here: the agent cannot make")
         lines.append("# a given SHA contain different bytes. Do not take the SHA below")
         lines.append("# on trust -- it is printed by code the agent can edit.")
         if sha is not None:
             lines.append(f"#   this checkout's HEAD right now: {sha}")
-    else:
-        lines.append(f"{_HUMAN_VENV}/bin/pip install hypergumbo-tracker")
+    lines += [
+        "",
+        "# Either with pipx:",
+        f'pipx install --force "{source}"',
+        "",
+        "# or without it:",
+        f"python3 -m venv {_HUMAN_VENV}",
+        f"{_HUMAN_VENV}/bin/pip install --upgrade pip",
+        f'{_HUMAN_VENV}/bin/pip install "{source}"',
+        "mkdir -p ~/.local/bin",
+        f"ln -sfn {_HUMAN_VENV}/bin/htrac {_HUMAN_HTRAC}",
+    ]
     lines.append("")
     return lines
 
@@ -3730,8 +3743,10 @@ def generate_human_shim(root: Path) -> str:
     lines.extend(_human_install_lines(repo_root, pkg_dir))
 
     lines.append("# ── Run setup from YOUR copy, by absolute path ─────────")
+    lines.append("# It offers to remember this tracker, so that htrac finds it from")
+    lines.append("# any directory that has none of its own.")
     lines.append(f"cd {repo_root}")
-    lines.append(f"{_HUMAN_VENV}/bin/htrac setup")
+    lines.append(f"{_HUMAN_HTRAC} setup")
     lines.append("")
 
     # If two-user group setup is active or should be set up
@@ -3759,6 +3774,6 @@ def generate_human_shim(root: Path) -> str:
         lines.append("")
 
     lines.append("# ── Quick TUI access (anytime) ─────────────────────────")
-    lines.append(f"cd {repo_root} && {_HUMAN_VENV}/bin/htrac tui")
+    lines.append(f"{_HUMAN_HTRAC} --tracker-root {root.resolve()} tui")
 
     return "\n".join(lines)

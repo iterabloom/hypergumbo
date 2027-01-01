@@ -38,13 +38,16 @@ def _isolate_ops_journal(
 def _isolate_user_state_home(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Pin ``$XDG_STATE_HOME`` to a per-test tmp dir.
+    """Pin ``$XDG_STATE_HOME`` and ``$XDG_CONFIG_HOME`` to per-test tmp dirs.
 
     TUI preferences live in the user's state home (INV-rugid). Every
     ``TrackerApp`` test saves them, so without this the suite would write into
     the developer's real ``~/.local/state/hypergumbo-tracker/`` -- and two
-    tests on clones at the same path would read each other's preferences.
+    tests on clones at the same path would read each other's preferences. The
+    settings home holds ``default_root``: a developer's own would stand in for
+    every tracker a test says is missing.
     """
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("xdg-config")))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("xdg-state")))
 
 
