@@ -45,6 +45,12 @@
 #   no-changes, refused       exit 1, with the worker's reason.
 #   none in time              `gate_timeout`, exit 2. The branch is still
 #                             queued; running auto-pr again goes on waiting.
+#   none yet, and refs/waiting/worker names the tip
+#                             the worker holds the branch back until its
+#                             machine has room (a scheduled run is there or
+#                             about to start, or memory is short). The run
+#                             says why, and that time is not taken from its
+#                             own, up to AUTOPR_GATE_MAX_HELD seconds.
 #   none, and origin's branch is no longer the commit pushed
 #                             somebody else moved it: `gate_superseded`, exit 1.
 #
@@ -93,6 +99,8 @@
 
 # Where the fetched result is kept in this checkout.
 AUTOPR_GATE_RESULT_REF="refs/autopr/gate-result"
+# Where the worker's word on the branches it holds back is kept in it.
+AUTOPR_GATE_WAITING_REF="refs/autopr/gate-waiting"
 # The file every change carries a version of. Two changes that are otherwise
 # unrelated conflict in it whenever one is rebased over the other.
 AUTOPR_GATE_MANIFEST=".ci/affected-tests.txt"
@@ -574,13 +582,31 @@ _autopr_gate_rebase() {
 #   the worker will never give one (GATE_DETAIL says where the branch is).
 #   A result that could not be fetched is looked for again: it is never
 #   passed over, and never taken for a branch somebody moved.
+#   Time the worker holds TIP back is added to the deadline, and to
+#   GATE_HELD_S for the caller, whose deadline it is.
+# _autopr_gate_read_waiting BRANCH TIP
+#   Sets GATE_WAITING to why the worker holds TIP back, "" when it does not.
 # ------------------------------------------------------------------
+_autopr_gate_read_waiting() {
+	GATE_WAITING=""
+	git_net fetch --quiet origin "+refs/waiting/worker:$AUTOPR_GATE_WAITING_REF" 2>/dev/null || return 0
+	# The branch is a key as it stands: json_field would split it at a dot.
+	GATE_WAITING=$(git cat-file blob "$AUTOPR_GATE_WAITING_REF" 2>/dev/null | python3 -c '
+import json, sys
+held = json.load(sys.stdin).get(sys.argv[1]) or {}
+print(" ".join(str(held.get("why", "")).split()) if held.get("tip") == sys.argv[2] else "")
+' "$1" "$2" 2>/dev/null) || GATE_WAITING=""
+}
+
 _autopr_gate_wait() {
 	local branch="$1" tip="$2" ignore_id="$3" deadline="$4" poll="$5"
-	local id="" at="" now silent=0
+	local id="" at="" now last silent=0 waiting_id="" seen_waiting_id="" said=""
+	local max_held="${AUTOPR_GATE_MAX_HELD:-10800}"
 	GATE_RESULT_ID=""
+	GATE_WAITING=""
+	last=$(date +%s)
 	while true; do
-		if _autopr_gate_ls "refs/results/heads/$branch" "refs/heads/$branch"; then
+		if _autopr_gate_ls "refs/results/heads/$branch" "refs/heads/$branch" "refs/waiting/worker"; then
 			silent=0
 			id=$(_autopr_gate_ls_id "refs/results/heads/$branch")
 			at=$(_autopr_gate_ls_id "refs/heads/$branch")
@@ -602,6 +628,20 @@ _autopr_gate_wait() {
 				echo ""
 				return 3
 			fi
+			waiting_id=$(_autopr_gate_ls_id "refs/waiting/worker")
+			if [[ "$waiting_id" != "$seen_waiting_id" ]]; then
+				seen_waiting_id="$waiting_id"
+				_autopr_gate_read_waiting "$branch" "$tip"
+				if [[ "$GATE_WAITING" != "$said" ]]; then
+					said="$GATE_WAITING"
+					echo ""
+					if [[ -n "$said" ]]; then
+						echo "⏸️  The worker holds it back: $said. It starts by itself."
+					else
+						echo "▶️  The worker no longer holds it back."
+					fi
+				fi
+			fi
 		else
 			silent=$((silent + 1))
 			if [[ $silent -eq 3 ]]; then
@@ -610,6 +650,11 @@ _autopr_gate_wait() {
 			fi
 		fi
 		now=$(date +%s)
+		if [[ -n "$GATE_WAITING" && $GATE_HELD_S -lt $max_held ]]; then
+			GATE_HELD_S=$((GATE_HELD_S + now - last))
+			deadline=$((deadline + now - last))
+		fi
+		last=$now
 		if [[ $now -ge $deadline ]]; then
 			echo ""
 			return 2
@@ -891,7 +936,8 @@ _autopr_gate_run() {
 	local limit="${CI_POLL_TIMEOUT:-${CI_TIMEOUT_SECONDS:-2400}}"
 	local poll="${AUTOPR_GATE_POLL_SECONDS:-10}"
 	local max_stale="${AUTOPR_GATE_MAX_STALE:-5}"
-	local deadline tip now_tip remote_tip result_id ignore_id rounds=0 push_rc wait_rc told_tip=""
+	local deadline tip now_tip remote_tip result_id ignore_id rounds=0 push_rc wait_rc told_tip="" held_before
+	GATE_HELD_S=0
 	deadline=$(($(date +%s) + limit))
 	tip=$(git rev-parse --verify --quiet "refs/heads/$branch^{commit}")
 
@@ -1016,7 +1062,9 @@ _autopr_gate_run() {
 		echo "⏳ Waiting for origin's worker to test ${tip:0:8} (up to $((deadline - $(date +%s))) s more)"
 		while true; do
 			wait_rc=0
+			held_before=$GATE_HELD_S
 			_autopr_gate_wait "$branch" "$tip" "$ignore_id" "$deadline" "$poll" || wait_rc=$?
+			deadline=$((deadline + GATE_HELD_S - held_before))
 			if [[ $wait_rc -eq 3 ]]; then
 				echo "❌ The worker has said nothing of ${tip:0:8}, and $GATE_DETAIL: it was moved by somebody else."
 				echo "   This run's commit will not be judged. Fetch the branch and look, then run auto-pr again."

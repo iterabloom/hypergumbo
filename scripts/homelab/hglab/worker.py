@@ -22,12 +22,18 @@ WHAT HAPPENS TO A BRANCH (:func:`process_branch`), and the state each ending rec
    runs it; a change to it is tested by the server, as a pull request.
 5. ``blocked-scheduled-red``: the scheduled-run gate refuses (asked before the run, so a
    blocked change costs no run, and again before the trunk moves).
+   ``waiting``, which is no ending: a change to code, and this machine has no room for
+   its tests now (:mod:`hglab.room`: a scheduled run is under way or about to start, or
+   memory is short). The entry stays in the queue, the entries behind it are taken, and
+   it is asked again at every look. ``refs/waiting/worker`` holds why, for its pusher:
+   not the branch's result ref, where every word is read as an ending.
 6. The run. A job is offered to the runners (``refs/jobs/worker/<n>``); if none claims
    it in time, or the one that did is lost, it is run on this machine. A lost runner is
    a machine's failure and never a red.
 7. ``machine-failure``: this machine could not run it or could not watch it run (the
-   pipeline tool or Docker would not start, or Docker's event stream ended early). Not a
-   red: the change was not judged. The trunk does not move.
+   pipeline tool or Docker would not start, or Docker's event stream ended early), or
+   every test that failed did so for want of memory. Not a red: the change was not
+   judged. The trunk does not move.
 8. ``red``: a step failed; or a step started and its end was not seen; or the run was a
    change to code and the pytest step did not run (:func:`judge`). The trunk does not
    move.
@@ -82,12 +88,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import approvals, codeowners, gitio, hooks, jobqueue, pathflow, pathglob
+from . import approvals, codeowners, gitio, hooks, jobqueue, pathflow, pathglob, room
 from .config import Config, load, share_state
 from .execrun import RunResult, exec_arguments
 
 PIPELINE = ".woodpecker/woodpecker.yml"
 NOTES_REF = "refs/notes/ci"
+#: One JSON object naming the branches that wait for room, and why.
+WAITING_REF = "refs/waiting/worker"
 #: The step that must have run and passed when code changed.
 TEST_STEP = "pytest"
 #: The steps that may end early when a run is told it has no network.
@@ -660,9 +668,63 @@ def leave_result(config: Config, branch: str, tip: str, outcome: Outcome) -> Non
         outcome.detail += f" (the result could not be written: {error})"
 
 
+def read_waiting(config: Config) -> dict[str, dict[str, Any]]:
+    """``{branch: {"tip", "why", "since"}}`` for the branches that wait for room."""
+    shown = gitio.run(config.repo, "cat-file", "blob", WAITING_REF)
+    try:
+        found = json.loads(shown.stdout) if shown.returncode == 0 else {}
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def note_waiting(config: Config, branch: str, tip: str, why: str) -> bool:
+    """Say why ``branch`` waits, or with no ``why`` that it does not; whether that is
+    news. Written only when it is: the worker asks every few seconds."""
+    waiting = read_waiting(config)
+    before = waiting.get(branch, {})
+    if (before.get("tip"), before.get("why")) == (tip, why) or not (why or before):
+        return False
+    waiting.pop(branch, None)
+    if why:
+        since = before.get("since") if before.get("tip") == tip else None
+        waiting[branch] = {"tip": tip, "why": why, "since": since or time.time()}
+    blob = gitio.store_blob(config.repo, json.dumps(waiting, sort_keys=True, indent=1) + "\n")
+    gitio.git(config.repo, "update-ref", WAITING_REF, blob)
+    return True
+
+
+def no_room(config: Config, branch: str, tip: str, changed: list[str]) -> Outcome | None:
+    """The ``waiting`` outcome, or ``None`` when the run may start on this machine."""
+    why = room.why_wait(config) if code_changed(config, changed) else ""
+    news = note_waiting(config, branch, tip, why)
+    return Outcome("waiting", f"{branch}: {why}", {"news": news}) if why else None
+
+
+def failed_for_memory(result: RunResult, log: str) -> tuple[bool, str]:
+    """Whether a run that is not green failed for want of memory ALONE, and what to say
+    about memory (``""``: nothing). Another step that failed is a reason of its own."""
+    failed, for_memory = room.out_of_memory(_log_tail(log) or "")
+    if not for_memory:
+        return False, ""
+    alone = failed == for_memory and all(
+        code == 0 for step, code in result.steps.items() if step != TEST_STEP)
+    if alone:
+        return True, (f"all {failed} tests that failed stopped because the machine was short "
+                      "of memory. If it happens again with nothing else running there, the "
+                      "change itself may need the memory")
+    return False, (f"{for_memory} of the {failed} tests that failed stopped because the machine "
+                   "was short of memory, which may be behind the others too: run it again "
+                   "before looking for a fault in the change")
+
+
 def process_branch(config: Config, entry: dict[str, Any]) -> Outcome:
     """How a pushed branch ends, left where its pusher reads it."""
     outcome = branch_ending(config, entry)
+    if outcome.state == "waiting":
+        return outcome
+    if read_waiting(config).get(str(entry["branch"]), {}).get("tip") == entry["tip"]:
+        note_waiting(config, str(entry["branch"]), str(entry["tip"]), "")
     if outcome.state != "superseded":
         leave_result(config, str(entry["branch"]), str(entry["tip"]), outcome)
     return outcome
@@ -688,6 +750,10 @@ def branch_ending(config: Config, entry: dict[str, Any]) -> Outcome:
     if any(name.startswith(".woodpecker/") for name in changed):
         return Outcome("fallback", "the branch changes a file under .woodpecker/: it is not "
                                    "run here. Open a pull request on GitHub for it.")
+    # Before the gate, which takes a clone: a branch that waits is asked about often.
+    held = no_room(config, branch, tip, changed) if config.claim_wait_seconds <= 0 else None
+    if held:
+        return held
     blocked = gate_blocks(config, tip)
     if blocked:
         return Outcome("blocked-scheduled-red", f"{blocked}\n{AGAIN}")
@@ -705,6 +771,10 @@ def branch_ending(config: Config, entry: dict[str, Any]) -> Outcome:
         result, log = answered
         told, offline = result.skipped, result.offline
     else:
+        # No runner took it. Where runners are asked, this is the first that is known.
+        held = no_room(config, branch, tip, changed) if config.claim_wait_seconds > 0 else None
+        if held:
+            return held
         result, told, offline, log = run_here(config, job, branch, tip, trunk_at, changed)
         if result.machine_failure:
             return Outcome("machine-failure",
@@ -727,7 +797,12 @@ def branch_ending(config: Config, entry: dict[str, Any]) -> Outcome:
             run["path_workflows"] = by_path.ran
     ran = {"record": {"trunk_at": trunk_at, "problems": problems, **run}, "log": log}
     if problems:
-        return Outcome("red", "; ".join(problems), {**ran, **run})
+        memory_alone, memory = failed_for_memory(result, log)
+        if memory_alone:
+            return Outcome("machine-failure", f"this says nothing about the change: {memory}. "
+                                              f"{AGAIN}", ran)
+        return Outcome("red", "; ".join([*problems, memory] if memory else problems),
+                       {**ran, **run})
 
     needs = governed_paths(config, trunk_at, changed)
     approval = approvals.covering(config, tip) if needs else ("", {})
@@ -801,7 +876,8 @@ def process(config: Config, entry: dict[str, Any]) -> Outcome:
 def drain(config: Config) -> list[Outcome]:
     """Process every entry now in the queue, oldest first; what each came to.
 
-    An entry that raises is moved to ``failed/`` with the reason, so one bad entry does
+    An entry that waits for room stays in the queue and is returned only when that, or
+    why, is new. An entry that raises is moved to ``failed/`` with the reason, so one bad entry does
     not hold the queue: the trunk has not moved for it, and the next entry is taken.
     """
     done = []
@@ -820,10 +896,13 @@ def drain(config: Config) -> list[Outcome]:
                     leave_result(config, str(entry["branch"]), str(entry["tip"]), outcome)
                 except Exception as second:
                     outcome.detail += f" (and no result could be left: {second})"
+        if outcome.state == "waiting" and not outcome.data["news"]:
+            continue
         jobqueue.append_record(log_file(config), {
             "state": outcome.state, "detail": outcome.detail, "at": time.time(),
             **{k: entry[k] for k in ("kind", "branch", "tip", "ref", "pusher") if k in entry}})
-        path.unlink()
+        if outcome.state != "waiting":
+            path.unlink()
         done.append(outcome)
     return done
 

@@ -30,6 +30,7 @@ GitHub for an ordinary change until the publish, which is `dev` itself.
 | the change touches the pipeline's own files | A pull request on GitHub is opened for the server to test and the owner to merge: `governance_pending` | Tell the owner |
 | the scheduled-run gate refuses | exit 1 | The same rule as on GitHub: the fix or the revert names the red step |
 | it could not judge the change | `gate_not_judged`, exit 3 | Run `auto-pr` again: it asks again |
+| nothing yet, and it holds the branch back: a scheduled run is under way on its machine or due within 25 minutes, or memory is short | The run says why and goes on waiting; that time is not taken from its own, up to 3 hours | Nothing: the test run starts by itself |
 | nothing in time | `gate_timeout`, exit 2. The branch is still queued at origin | Run `auto-pr` again: it goes on waiting |
 
 `origin` out of reach is `failed_gate_unreachable`, exit 1. **Nothing is queued locally**: the

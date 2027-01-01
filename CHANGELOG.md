@@ -63,6 +63,7 @@ Optional: a checkout cloned from GitHub works as before.
 - **The release and CI scripts work from such a checkout.** `prepare-release` opens its pull request only once GitHub has the release commit.
 - **Session start warns when GitHub falls behind**: by an hour, by 20 commits, or because publishing is blocked.
 - **`smart-test` can split a long run across those machines** (`git config --local smart-test.remote NAME`). What no machine finishes runs locally; a failed test is never rerun. `--local` and `--remote` override.
+- **The worker waits for room**: not beside or just before a scheduled run, nor short of memory. A failure for lack of memory is named as one.
 
 #### CI and tests
 

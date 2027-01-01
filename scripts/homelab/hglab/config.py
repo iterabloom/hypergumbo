@@ -83,6 +83,20 @@ class Config:
     claim_wait_seconds: float = 120.0
     #: How long a claimed job may take before its runner is taken for lost.
     result_wait_seconds: float = 7200.0
+    #: WHEN A MERGE RUN WAITS FOR ROOM ON THIS MACHINE (:mod:`hglab.room`). The command
+    #: that prints a line for each step container of any pipeline; empty: not asked.
+    pipelines_check: tuple[str, ...] = (
+        "docker", "ps", "--filter", "label=wp_step", "--format", "{{.Names}}")
+    #: Seconds between the two looks that must both find no pipeline.
+    pipelines_look_seconds: float = 5.0
+    #: When the server's scheduled workflows start (``HH:MM``, UTC), and for how many
+    #: minutes before that no run is begun: about what one takes. They are set in the
+    #: server, so a change there is made here too.
+    scheduled_starts: tuple[str, ...] = ("01:00", "05:30", "09:00", "21:00")
+    scheduled_margin_minutes: float = 25.0
+    #: Memory that must be available: 8 pytest workers took 0.7 to 1.2 GB each. 0: not
+    #: asked.
+    run_memory_mb: int = 10_000
     #: ``woodpecker exec``'s own ``--timeout``.
     exec_timeout: str = "2h"
     #: Age at which scratch, job, claim and result refs are removed.
@@ -144,7 +158,8 @@ class Config:
 
 _PUSHER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _TUPLES = ("protected", "run_command", "gate_command", "network_check", "code_patterns",
-           "code_exclude", "path_workflows", "sync_workflows")
+           "code_exclude", "path_workflows", "sync_workflows", "pipelines_check",
+           "scheduled_starts")
 _PATHS = ("repo", "state_dir", "work_dir")
 
 
@@ -162,6 +177,9 @@ def from_dict(data: dict[str, Any]) -> Config:
     for key in _TUPLES:
         if key in values:
             values[key] = tuple(values[key])
+    for start in values.get("scheduled_starts", ()):
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(start)):
+            raise ConfigError(f"scheduled_starts: {start!r} is not a time of day, HH:MM")
     pushers = values.get("pushers")
     if not isinstance(pushers, dict):
         raise ConfigError("missing setting: pushers")

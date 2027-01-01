@@ -248,6 +248,9 @@ class Lab:
             "run_command": [sys.executable, str(self.stubs / "run.py")],
             "gate_command": [sys.executable, str(self.stubs / "gate.py"), "{tip}", "{trunk}"],
             "claim_wait_seconds": 0, "result_wait_seconds": 0.3,
+            # This machine's own pipelines, clock and memory decide nothing in a test.
+            "pipelines_check": [], "scheduled_starts": [], "run_memory_mb": 0,
+            "pipelines_look_seconds": 0,
         }
         self.set(**settings)
         self.plan()
