@@ -1,0 +1,35 @@
+- op: create  # a799
+  at: '2027-01-01T05:41:36Z'  # a799
+  by: agent  # a799
+  actor: jgstern_agent  # a799
+  clock: 1  # a799
+  nonce: a799  # a799
+  data:  # a799
+    kind: work_item  # a799
+    title: "A merge run beside a scheduled workflow runs the worker's machine out of memory and fails a sound change"  # a799
+    status: needs_human_review  # a799
+    priority: 2  # a799
+    parent:  # a799
+    tags:  # a799
+    - homelab_ci  # a799
+    isbefore: []  # a799
+    duplicate_of: []  # a799
+    not_duplicate_of: []  # a799
+    pr_ref:  # a799
+    description: "CONDITION. A merge run at origin's worker and a scheduled workflow (nightly, full suite) can run at the same time on the same machine, which has not the memory for both. The merge run then fails on a change that is sound.\n\nSEEN, 2027-01-01. The merge run of the queue pull request (08b031b52) began about 05:19Z with 8 pytest workers. The nightly workflow (cron 05:30Z) started two legs of its Python matrix at 05:31Z, 8 workers each. At 05:37Z the merge run was red: 15 tests failed, 12 with MemoryPressureError (423 to 510 MB available, threshold 512) and 3 on empty output from a survey; 43,618 had passed. The same commit had passed all its tests before the push. On the machine, after the merge run had ended: 16 workers of the two nightly legs at 0.7 to 1.2 GB each, 12.5 of 16 GB used.\nBefore the failure the merge run was slow as well: 73% of its tests in 18 minutes, where the previous branch's whole merge took about 20.\n\nMECHANISM. The worker and the scheduled pipelines are started independently, and nothing makes either wait for the other. Three times 8 workers at 0.7 GB or more exceed 16 GB.\n\nEXTENT. Any merge run between 05:19Z and the nightly's end (four matrix legs, two at a time). Not checked: how long the nightly lasts; whether the full suite (01:00, 09:00, 21:00Z) beside a merge run comes as close; whether a nightly leg can fail the same way.\n\nOPTIONS, none chosen: (a) the worker does not start a merge run while a scheduled pipeline runs, or while available memory is below what a run needs, and says it waits; (b) the nightly runs one leg at a time; (c) fewer workers when something else is running; (d) a merge run that ends red on MemoryPressureError alone is reported as \"not judged\", so nobody looks for a fault in the change. (a) and (d) change scripts/homelab/**, (b) .woodpecker/**: both need the owner's approval.\n\nCLOSE WHEN: a merge run pushed while the nightly runs either waits for it or finishes with its tests judged, shown by one such run; and a run that ends for lack of memory says so in its verdict."  # a799
+    fields: {}  # a799
+- op: update  # 2838
+  at: '2027-01-01T05:43:48Z'  # 2838
+  by: agent  # 2838
+  actor: jgstern_agent  # 2838
+  clock: 2  # 2838
+  nonce: '2838'  # 2838
+  set:  # 2838
+    status: todo_hard  # 2838
+- op: discuss  # 8101
+  at: '2027-01-01T05:43:48Z'  # 8101
+  by: agent  # 8101
+  actor: jgstern_agent  # 8101
+  clock: 3  # 8101
+  nonce: '8101'  # 8101
+  message: "OWNER RULING, 2027-01-01: queued, with options (a) and (d) as recommended: the worker does not start a merge run while a scheduled pipeline is running or while available memory is below what a run needs, and says that it waits; and a run that fails only for lack of memory says so in its verdict. In the same batch as WI-dulor, WI-lodud and WI-rujaf: after the six pull requests, before the memory items. A pull request of its own, because it changes scripts/homelab/**: it needs the owner's hg-approve, and the worker installed again by the owner.\nTo settle while building: how the worker learns that a scheduled pipeline is running, and how much memory a run needs (measured: 8 workers at 0.7 to 1.2 GB each)."  # 8101

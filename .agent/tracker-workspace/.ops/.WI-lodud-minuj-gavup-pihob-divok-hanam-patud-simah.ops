@@ -26,3 +26,18 @@
   clock: 2  # f988
   nonce: f988  # f988
   message: "Owner, 2026-12-31 evening: the threshold goes to 30, not 90. Set in this clone at once (git config --local smart-test.remoteSeconds 30). Point 3 of this item and its close condition now read 30."  # f988
+- op: update  # 59dc
+  at: '2027-01-01T04:39:29Z'  # 59dc
+  by: agent  # 59dc
+  actor: jgstern_agent  # 59dc
+  clock: 3  # 59dc
+  nonce: 59dc  # 59dc
+  set:  # 59dc
+    status: todo_hard  # 59dc
+- op: discuss  # 3eda
+  at: '2027-01-01T04:39:29Z'  # 3eda
+  by: agent  # 3eda
+  actor: jgstern_agent  # 3eda
+  clock: 4  # 3eda
+  nonce: 3eda  # 3eda
+  message: "Queued by the owner, 2026-12-31 evening: after the six pull requests in hand, before the memory items, in as few pull requests as reasonable. One pull request with WI-dulor. Point 2: the agent proposed the recommended reading (count the file's test functions in its text, times the mean stored duration of a test); the owner has not objected yet. The default threshold is 30."  # 3eda

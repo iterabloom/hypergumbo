@@ -28,3 +28,18 @@
   clock: 2  # be9d
   nonce: be9d  # be9d
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/misc5/). VERDICT: CURRENT. 2026-11-01 review @100b6fbb6e: on a clean 1-commit git fixture, compute_repo_fingerprint = 58a0ab5b..., while the spec's formula sha256(head + empty dirty set) = 93d7ff9b..., so they differ. REPO_FINGERPRINT_SCHEME is still hypergumbo-repofp-v2. docs/hypergumbo-spec.md:694-697 still describes the dirty-file set. f590a68477 (2026-10-06) fixed the module docstring's rotted citation and now names INV-pamum, but bumped neither the scheme nor the spec. MECHANISM: repo_fingerprint algorithm changed (8611a7a73d whole-tree hash) without a scheme bump; spec still documents the dirty-file formula. SHARES MECHANISM WITH: WI-talos."  # be9d
+- op: update  # e90c
+  at: '2027-01-01T04:39:28Z'  # e90c
+  by: agent  # e90c
+  actor: jgstern_agent  # e90c
+  clock: 3  # e90c
+  nonce: e90c  # e90c
+  set:  # e90c
+    status: satisfied  # e90c
+- op: discuss  # 7bca
+  at: '2027-01-01T04:39:28Z'  # 7bca
+  by: agent  # 7bca
+  actor: jgstern_agent  # 7bca
+  clock: 4  # 7bca
+  nonce: 7bca  # 7bca
+  message: "Holds on dev d8bceb5ee. The algorithm changed again in this pull request and the scheme moved with it: REPO_FINGERPRINT_SCHEME is hypergumbo-repofp-v4, and the spec (§ repo_fingerprint) defines v4. Checked by behaviour: on a one-commit git fixture, a digest computed from the spec's formula, sha256(git_head + \"\\n\" + the sorted (path, sha256(content)) pairs), equals compute_repo_fingerprint (they differed on 2026-11-01); an edit to a Makefile, .mjs, .cjs, .mts or .cts file moves the value, with git and without.\nNOT ASSERTED: that a future change of the algorithm will bump the scheme: no gate compares the two.\nRESIDUAL: none filed."  # 7bca

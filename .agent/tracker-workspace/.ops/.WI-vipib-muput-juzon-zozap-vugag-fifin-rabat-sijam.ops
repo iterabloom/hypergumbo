@@ -19,3 +19,18 @@
     pr_ref:  # ae0c
     description: "Owner, 2026-12-31: wants the shared test machines used instead of idling during the pre-PR checks.\n\nWHAT RUNS HERE ONLY: step 9 of scripts/prepr, `check-package-coverage --serial`, runs each package's tests alone and judges its coverage at 100%. It calls pytest itself, so smart-test's remote path never sees it. Measured on the install fix (prepr_install_1231b, 2026-12-31): 21 min 45 s of a 72 min run. The same run's repository-level tests took 12 min 7 s; those are on branch jgstern-agent/perf/final-checks-on-runners.\n\nPROPOSED: where this clone names runners, each package's test files go through scripts/lib/smart_test_remote.py, which splits files across machines and merges their coverage; the package's 100% is judged here on that merged data, from that package's tests only. Anything the runners cannot take runs here as now.\n\nTO CHECK FIRST: the runners are on Python 3.11, this machine on 3.12. Compare the missing lines per package from one remote and one local run; they must be the same set, or the difference explained. Small packages may be quicker here: measure.\n\nCLOSE WHEN: a prepr run with PREPR_FINAL=1 has its package coverage done on the runners, a seeded uncovered line in one package makes it red, a line covered only by another package's tests makes it red, and the time is recorded beside 21 min 45 s."  # ae0c
     fields: {}  # ae0c
+- op: update  # efed
+  at: '2027-01-01T04:39:28Z'  # efed
+  by: agent  # efed
+  actor: jgstern_agent  # efed
+  clock: 2  # efed
+  nonce: efed  # efed
+  set:  # efed
+    status: done  # efed
+- op: discuss  # ed8b
+  at: '2027-01-01T04:39:28Z'  # ed8b
+  by: agent  # ed8b
+  actor: jgstern_agent  # ed8b
+  clock: 3  # ed8b
+  nonce: ed8b  # ed8b
+  message: "Merged c4a327759. Close condition met by a full pre-PR run (PREPR_FINAL=1, cache-key branch, 2027-01-01), package coverage on the runners: every package alone 9 min 0 s (was 21 min 45 s), repository-level tests 2 min 26 s (was 12 min 7 s), together 11 min 26 s against 33 min 52 s; the whole run 57 min 47 s against 72. It still fails when it must, tried on one package: a line no test covers, exit 1 and named; a line only another package's tests cover, exit 1 and named; unchanged, passes. What a runner skips, and the test files that name a module the runners do not measure, run here.\nNOT ASSERTED: one timed run on a quiet machine; the whole run's time also depends on the typed self-map, which varied from 13 to 30 minutes across runs for a reason not established."  # ed8b
