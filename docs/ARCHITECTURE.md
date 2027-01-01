@@ -16,15 +16,15 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **520** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 196 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
-- **86419** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21715, of which 12293 are functions, methods or classes
-- **355033** edges, test code included, by type:
-  - calls: 196090
-  - contains: 80355
-  - imports: 34172
-  - references: 21777
-  - instantiates: 16417
-  - module_attr_ref: 3526
-  - other: 2696
+- **86720** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21902, of which 12403 are functions, methods or classes
+- **356476** edges, test code included, by type:
+  - calls: 196841
+  - contains: 80638
+  - imports: 34312
+  - references: 21924
+  - instantiates: 16457
+  - module_attr_ref: 3595
+  - other: 2709
 
 ## Package Architecture
 
@@ -284,14 +284,14 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2459.1 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2468.6 | hypergumbo_core/ir.py |
 | `node_text` | function | 1876.0 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1355.0 | hypergumbo_core/ir.py |
-| `Edge.create` | method | 1210.9 | hypergumbo_core/ir.py |
+| `Edge.create` | method | 1214.9 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1113.8 | hypergumbo_core/analyze/base.py |
 | `iter_tree` | function | 1083.2 | hypergumbo_core/tree_walk.py |
-| `Edge` | class | 991.4 | hypergumbo_core/ir.py |
-| `AnalysisRun` | class | 902.1 | hypergumbo_core/ir.py |
+| `Edge` | class | 1000.1 | hypergumbo_core/ir.py |
+| `AnalysisRun` | class | 906.4 | hypergumbo_core/ir.py |
 | `FileAnalysis` | class | 743.2 | hypergumbo_core/analyze/base.py |
 | `make_symbol_id` | function | 730.3 | hypergumbo_core/analyze/base.py |
 | `find_files` | function | 651.8 | hypergumbo_core/discovery.py |
@@ -419,7 +419,6 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `ci-debug` | CI Debug Helper - read CI results and logs for a commit or a pull request |
 | `merge-pr` | Focused recovery script for merging (or closing) existing PRs |
 | `prepare-release` | Prepare a release for human approval. |
-| `release` | REFUSES. A release is made in two steps, by two scripts: |
 | `release-check` | Pre-release validation script for multi-package hypergumbo. |
 | `tag-release` | Create and push a signed release tag. |
 
@@ -856,7 +855,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_mainstream.bash`**: Bash/shell script analyzer using tree-sitter.
 - **`hypergumbo_lang_mainstream.c`**: C analysis pass using tree-sitter-c.
 - **`hypergumbo_lang_mainstream.c_def_use`**: C def/use extractor for intraprocedural dataflow (ADR-0017 §1c, WI-...
-- **`hypergumbo_lang_mainstream.cmake`**: CMake analysis pass using tree-sitter-cmake.
+- **`hypergumbo_lang_mainstream.cmake`**: CMake analysis pass using tree-sitter.
 - **`hypergumbo_lang_mainstream.cpp`**: C++ analysis pass using tree-sitter-cpp.
 - **`hypergumbo_lang_mainstream.cpp_for_condition`**: A declaration as a ``for`` statement's condition, respelled for the...
 - **`hypergumbo_lang_mainstream.cpp_receivers`**: Which class's member a C++ call on a receiver reaches: ``p->f()``, ...
@@ -864,7 +863,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_mainstream.cpp_xpcom`**: What Gecko's XPCOM and cycle-collection macros declare in a C++ class.
 - **`hypergumbo_lang_mainstream.csharp`**: C# analysis pass using tree-sitter-c-sharp.
 - **`hypergumbo_lang_mainstream.css`**: CSS stylesheet analysis using tree-sitter-css.
-- **`hypergumbo_lang_mainstream.dockerfile`**: Dockerfile analysis pass using tree-sitter-dockerfile.
+- **`hypergumbo_lang_mainstream.dockerfile`**: Dockerfile analysis pass using tree-sitter.
 - **`hypergumbo_lang_mainstream.gitignore`**: Gitignore file analyzer using tree-sitter.
 - **`hypergumbo_lang_mainstream.go`**: Go analysis pass using tree-sitter-go.
 - **`hypergumbo_lang_mainstream.go_def_use`**: Go def/use extractor for intraprocedural dataflow analysis (ADR-001...
@@ -923,7 +922,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_common.fortran`**: Fortran analysis pass using tree-sitter-fortran.
 - **`hypergumbo_lang_common.fsharp`**: F# analysis pass using tree-sitter.
 - **`hypergumbo_lang_common.glsl`**: GLSL shader analysis pass using tree-sitter-glsl.
-- **`hypergumbo_lang_common.graphql`**: GraphQL schema analysis pass using tree-sitter-graphql.
+- **`hypergumbo_lang_common.graphql`**: GraphQL schema analysis pass using tree-sitter.
 - **`hypergumbo_lang_common.handlebars`**: Handlebars template analyzer using regex patterns.
 - **`hypergumbo_lang_common.haskell`**: Haskell analysis pass using tree-sitter-haskell.
 - **`hypergumbo_lang_common.hcl`**: HCL/Terraform analyzer using tree-sitter.
@@ -1180,8 +1179,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 9c0ae4353082
-  commit_count: 12450
+  commit: a9251a67e1ad
+  commit_count: 12497
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
