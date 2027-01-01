@@ -55,9 +55,11 @@
 # one package at a time is sent, so only under --serial or for a single package.
 #
 # What a runner skips (it has no embedding libraries, and another Python) is run here by
-# smart_test_remote, so the lines those tests cover are in the merged data. Where that is
-# still short of 100% only under the configuration that counts the embedding code, the
-# whole package is run here and that run is the verdict.
+# smart_test_remote, so the lines those tests cover are in the merged data. A runner also
+# measures under .coveragerc.no-embeddings, which omits whole files whatever tests it runs.
+# Where the data is short of 100% only under the configuration that counts the embedding
+# code, the test files that name an omitted file are run here and added; where it still is,
+# the whole package is run here and that run is the verdict.
 
 set -euo pipefail
 
@@ -200,12 +202,17 @@ run_package() {
 # the exit status says whether it is 100%. $3: a configuration file, or nothing for the
 # repository's own.
 covered_in_full() {
-    coverage report --data-file="$1" ${3:+--rcfile="$3"} --include="$src_dir/*" \
+    coverage report --data-file="$1" ${3:+--rcfile="$3"} --include="$src_dir/*" ${4:+--omit="$4"} \
         --show-missing --skip-covered --fail-under=100 >> "$2" 2>&1
 }
 
 # The package's tests on the runners (see the header): 0 passed at 100%, 1 failed, 90 "run it
 # here", nothing decided. $test_dir, $src_dir and $cov_file are run_package's.
+# The files the configuration without embeddings omits, comma-separated, as it writes them.
+unmeasured_there() {
+    sed -n '/^omit =/,/^$/p' .coveragerc.no-embeddings | grep -oE '\*/[^ ]+\.py' | paste -sd,
+}
+
 run_package_on_runners() {
     local pkg="$1" log="$RUN_DIR/$1.log" files="$RUN_DIR/$1.files" rc=0
     local merged="$RUN_DIR/$1.runners.coverage"
@@ -227,8 +234,19 @@ run_package_on_runners() {
         covered_in_full "$merged" "$log" "${COV_CONFIG#--cov-config=}"
         return
     fi
-    covered_in_full "$merged" "$log" .coveragerc.no-embeddings || return 1
+    covered_in_full "$merged" "$log" .coveragerc.no-embeddings "$(unmeasured_there)" || return 1
     covered_in_full "$merged" "$RUN_DIR/$pkg.with-embeddings.log" && return 0
+    # A runner does not measure those files even where it runs their tests.
+    local names=() stems
+    stems=$(unmeasured_there | sed -E 's#\*/([^,]*/)?##g; s#\.py##g; s#,#|#g')
+    mapfile -t names < <(grep -lwE "$stems" $(cat "$files") 2>/dev/null || true)
+    if [[ ${#names[@]} -gt 0 ]]; then
+        echo "[$pkg] running here the ${#names[@]} test file(s) that name a file the runners do not measure"
+        SMART_TEST_ACTIVE=1 COVERAGE_FILE="$merged.here" ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} pytest "${names[@]}" \
+            -n auto --cov="$src_dir" --cov-report= --tb=short >> "$log" 2>&1 || return 1
+        coverage combine --append --data-file="$merged" "$merged.here" >> "$log" 2>&1 || return 90
+        covered_in_full "$merged" "$RUN_DIR/$pkg.with-embeddings.log" && return 0
+    fi
     echo "[$pkg] embedding code is not covered by what ran there and here: running the whole package here"
     return 90
 }

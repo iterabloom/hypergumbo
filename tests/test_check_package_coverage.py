@@ -348,6 +348,7 @@ exit "${REMOTE_RC:-0}"
 #: As pytest run here: says with what.
 LOCAL_STUB = r"""#!/bin/bash
 echo "$*" >> "$BARRIER/../ran-here"
+[ -z "${HERE_DATA:-}" ] || cp "$HERE_DATA" "$COVERAGE_FILE"
 exit "${STUB_RC:-0}"
 """
 SOURCE = """def plain():
@@ -453,6 +454,54 @@ def test_embedding_code_still_uncovered_has_the_whole_package_run_here(
     assert rc == answer, out
     (here,) = case.said("ran-here")
     assert here.startswith("packages/hypergumbo-core/tests -n auto"), here
+
+
+def _with_an_omitted_file(case: Remote) -> Path:
+    """``embeddings.py``, which the configuration without embeddings omits, and its test."""
+    source = case.src.with_name("embeddings.py")
+    source.write_text("ONE = 1\nTWO = 2\n")
+    (case.place / "packages/hypergumbo-core/tests/test_o.py").write_text("from x import embeddings\n")
+    return source
+
+
+def _two_files(case: Remote, name: str, other: Path, mine: tuple[int, ...],
+               others: tuple[int, ...]) -> str:
+    made = coverage.CoverageData(basename=str(case.tmp / name))
+    made.add_lines({str(case.src): mine, str(other): others})
+    made.write()
+    return str(case.tmp / name)
+
+
+@pytest.mark.parametrize("there", [(), (1,)], ids=["no data of it", "a part of it"])
+def test_a_file_the_runners_do_not_measure_is_covered_by_its_tests_run_here(
+        tmp_path: Path, there: tuple[int, ...]) -> None:
+    case = Remote(tmp_path, libraries=True)
+    omitted = _with_an_omitted_file(case)
+    rc, out = case.run(
+        REMOTE_DATA=_two_files(case, "there", omitted, (*PLAIN, *EMBEDDED), there),
+        HERE_DATA=_two_files(case, "here", omitted, (), (1, 2)))
+    assert rc == 0, out
+    (here,) = case.said("ran-here")
+    assert here.startswith("packages/hypergumbo-core/tests/test_o.py -n auto"), here
+
+
+def test_a_gap_left_in_such_a_file_is_judged_by_the_whole_package_run_here(tmp_path: Path) -> None:
+    case = Remote(tmp_path, libraries=True)
+    omitted = _with_an_omitted_file(case)
+    part = _two_files(case, "there", omitted, (*PLAIN, *EMBEDDED), (1,))
+    rc, out = case.run(REMOTE_DATA=part, HERE_DATA=part)
+    assert rc == 0, out
+    some, whole = case.said("ran-here")
+    assert "test_o.py" in some and "--cov-fail-under=100" in whole, (some, whole)
+
+
+def test_a_failure_of_those_tests_here_is_the_packages(tmp_path: Path) -> None:
+    case = Remote(tmp_path, libraries=True)
+    omitted = _with_an_omitted_file(case)
+    part = _two_files(case, "there", omitted, (*PLAIN, *EMBEDDED), (1,))
+    rc, out = case.run(REMOTE_DATA=part, HERE_DATA=part, STUB_RC="1")
+    assert rc == 1, out
+    assert len(case.said("ran-here")) == 1
 
 
 @pytest.mark.parametrize("why", ["declined", "--local", "CI", "parallel", "no remote"])
