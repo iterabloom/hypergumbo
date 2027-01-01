@@ -224,6 +224,14 @@ def test_this_repositorys_readme_gives_one_description_on_both_paths() -> None:
     # A link on a line of its own inside a paragraph belongs to it.
     ("# X\n\nBuilt on\n[the y library](https://y.io)\nand nothing else.\n",
      "Built on [the y library](https://y.io) and nothing else."),
+    # A title that says what the project is, over a first line that does not.
+    ("# A safe query builder for Rust\n\nDocs: [stable](u) - [next](v)\n",
+     "A safe query builder for Rust"),
+    ("# A safe query builder for Rust\n\nX is an ORM.\n", "X is an ORM."),
+    ("# The book\n\nRuns things.\n", "Runs things."),
+    # A quote with a heading of its own is an announcement, not the tagline.
+    ("> ## X v2 feedback\n>\n> Tell us what you would like.\n\n![logo](l)\n\n**Configuration with fangs!**\n",
+     "**Configuration with fangs!**"),
     # The subtitle is what is left when there is no text.
     ("# X: Automated initialization in Go\n\n## Use\n", "Automated initialization in Go"),
     ("# X: short\n", None), ("", None),

@@ -77,6 +77,14 @@ def test_makefile() -> None:
     assert manifest_facts.makefile("all:\n") == []
 
 
+def test_a_justfile_names_its_recipes() -> None:
+    """A recipe may take parameters and may be quiet; an assignment, a setting
+    and a private recipe are none of them."""
+    text = ('export X := "a"\nset shell := ["sh"]\nalias t := test\n[group: "dev"]\n'
+            "@build:\n  cargo build\ntest *args='': build\n  cargo test\n_lint:\n  x\nformat := 'y'\n")
+    assert manifest_facts.makefile(text, "justfile") == ["justfile: just build, just test"]
+
+
 @pytest.mark.parametrize(("name", "content", "said"), [
     ("CMakeLists.txt", 'cmake_minimum_required(VERSION 3.1)\nproject(demo VERSION 1.2 LANGUAGES C)',
      "name: demo; version: 1.2"),
@@ -102,6 +110,7 @@ def test_the_section_of_a_repository(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "p"\nrequires-python = ">=3.9"\n')
     (tmp_path / "package.json").write_text('{"name": "j", "scripts": {"test": "t"}}')
     (tmp_path / "Makefile").write_text("test:\n")
+    (tmp_path / "justfile").write_text("lint:\n")
     (tmp_path / "meson.build").write_text("project('n', 'c')\n")
     lines = _extract_config_info(tmp_path).split("\n")
     for head, *facts in (
@@ -110,5 +119,5 @@ def test_the_section_of_a_repository(tmp_path: Path) -> None:
     ):
         at = lines.index(head)
         assert lines[at + 1:at + 1 + len(facts)] == facts
-    assert {"a/Cargo.toml: name: a", "Makefile: make test", "meson.build: name: n"} <= set(lines)
+    assert {"a/Cargo.toml: name: a", "Makefile: make test", "justfile: just lint", "meson.build: name: n"} <= set(lines)
     assert "  dependencies: x" not in lines

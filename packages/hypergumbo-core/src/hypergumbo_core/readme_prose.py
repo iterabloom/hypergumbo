@@ -25,7 +25,8 @@ syntaxes recognised:
   it is the project's tagline (``> A SQL query builder that is flexible...``
   under a title and badges), and is kept with its markers removed. So the
   decision is made on where the block stands, never on its being quoted. A
-  GitHub alert (``> [!NOTE]``) is a callout wherever it stands.
+  GitHub alert (``> [!NOTE]``) is a callout wherever it stands, and so is a
+  quote that opens with a heading below the first level (``> ## v2 feedback``).
 - reStructuredText: a directive (``.. note::``, ``.. warning::``,
   ``.. image::`` ...) with its indented body. No directive is description
   prose.
@@ -47,7 +48,9 @@ one does: it opens with the project's name and "is", "provides" or the like
 a heading such as "Description", "Overview" or "What is X?" and opens with an
 article ("A flexible DNS proxy"). Only the introduction, which ends at the first
 heading about something else, and the text under such headings, or under one that
-opens with the project's name, are looked at.
+opens with the project's name, are looked at. When no paragraph says it and the
+title does ("A safe query builder for Rust": an article and at least
+:data:`_TITLE_WORDS` words in all), the title is the description.
 
 Not covered: Org-mode ``#+begin_quote`` and ``#+begin_note`` blocks, and
 plain-text READMEs, which have no callout syntax to recognise.
@@ -64,7 +67,8 @@ from collections.abc import Sequence
 
 _FENCE = re.compile(r"^(`{3,}|~{3,})")
 _QUOTE_MARKERS = re.compile(r"^\s*(?:>\s?)+")
-_GITHUB_ALERT = re.compile(r"^\[!\w+\]")
+#: The first line of a quote that is no tagline: a GitHub alert's, or a heading.
+_ANNOUNCEMENT = re.compile(r"^(?:\[!\w+\]|#{2,6}\s)")
 _RST_DIRECTIVE = re.compile(r"^\.\.\s+[\w-]+::")
 _ADMONITION = r"(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)"
 _ADOC_PARAGRAPH = re.compile(rf"^{_ADMONITION}:\s")
@@ -136,7 +140,7 @@ def description_lines(lines: Sequence[str]) -> list[str]:
                 end += 1
             body = [_QUOTE_MARKERS.sub("", lines[k]) for k in range(i, end)]
             said = [b.strip() for b in body if b.strip()]
-            if seen_prose or not said or _GITHUB_ALERT.match(said[0]):
+            if seen_prose or not said or _ANNOUNCEMENT.match(said[0]):
                 blank = True
             else:
                 out[i:end] = body
@@ -175,6 +179,8 @@ _TAG = re.compile(r"<(?!https?://)[^>]*>")
 _ABOUT = re.compile(
     r"^\W*(?:about|description|overview|introduction|summary|welcome|what(?:'s| is| are)\b.*)\W*$",
     re.IGNORECASE)
+#: The fewest words of a title that can say what the project is.
+_TITLE_WORDS = 5
 _ARTICLE = re.compile(r"^(?:an?|the)\s+\w", re.IGNORECASE)
 #: What follows the project's name in a sentence that says what it is.
 _SAYS = (r"\W+(?:\([^)]*\)\W*)?(?:is|are|provides|helps|makes|lets|allows|implements|enables"
@@ -272,6 +278,8 @@ def find_description(content: str, name: str = "") -> str | None:
             end = next((n for n in range(end + 1, len(lines))
                         if _FENCE.match(lines[n].strip())), len(lines))
         at = end + 1
+    if _ARTICLE.match(title) and len(title.split()) >= _TITLE_WORDS:
+        return title
     return first or (subtitle.strip() if len(subtitle.strip()) > 10 else None)
 
 

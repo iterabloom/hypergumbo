@@ -10,7 +10,7 @@ never picked by likeness, so a fact is either shown whole or not at all.
 Dependencies are the direct ones, in the manifest's order and without their
 versions: the first :data:`_NAMED`, and how many more there are. Commands are
 the names a contributor looks for (:data:`_COMMANDS`), from ``package.json``'s
-``scripts`` with their text and from a ``Makefile`` by name. A command longer
+``scripts`` with their text and from a ``Makefile`` or ``justfile`` by name. A command longer
 than :data:`_LONGEST` characters is named without its text. A C or C++ project
 has no such manifest, so its build file gives the name and version.
 
@@ -31,7 +31,11 @@ _LONGEST = 100
 _COMMANDS = ("build", "test", "check", "lint", "format", "typecheck", "start", "dev")
 _REQUIREMENT_NAME = re.compile(r"^\s*([A-Za-z0-9][\w.-]*(?:\[[^\]]*\])?)")
 _GO_REQUIRE = re.compile(r"^\s*(?:require\s+)?([\w.~/-]+\.[\w.~/-]+)\s+v\S+(\s*//\s*indirect)?\s*$", re.M)
-_MAKE_TARGET = re.compile(r"^([A-Za-z][\w-]*)\s*:(?![:=])", re.M)
+#: The program that runs a file's targets, and how the file writes one.
+_TARGETS = {
+    "Makefile": ("make", re.compile(r"^([A-Za-z][\w-]*)\s*:(?![:=])", re.M)),
+    "justfile": ("just", re.compile(r"^@?([A-Za-z][\w-]*)(?:\s[^:\n]*)?:(?!=)", re.M)),
+}
 
 _WORD = r"[\w.+-]+"
 #: How each native build file names the project and its version.
@@ -128,11 +132,12 @@ def go_mod(content: str) -> list[str]:
         found.group(1) for found in _GO_REQUIRE.finditer(content) if not found.group(2)))
 
 
-def makefile(content: str) -> list[str]:
-    """Which of the usual commands a ``Makefile`` has a target for."""
-    targets = set(_MAKE_TARGET.findall(content))
-    named = [f"make {name}" for name in _COMMANDS if name in targets]
-    return [f"Makefile: {', '.join(named)}"] if named else []
+def makefile(content: str, file: str = "Makefile") -> list[str]:
+    """Which of the usual commands a ``Makefile`` or ``justfile`` has a target for."""
+    program, written = _TARGETS[file]
+    targets = set(written.findall(content))
+    named = [f"{program} {name}" for name in _COMMANDS if name in targets]
+    return [f"{file}: {', '.join(named)}"] if named else []
 
 
 def native(name: str, content: str) -> list[str]:

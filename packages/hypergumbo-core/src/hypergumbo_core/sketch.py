@@ -1177,12 +1177,13 @@ def _extract_config_heuristic(
             lines.extend(extractor(config_path, prefix))
             seen_manifest_paths.add(config_path.resolve())
 
-    for build_file in ("CMakeLists.txt", "configure.ac", "meson.build", "Makefile"):
+    for build_file in ("CMakeLists.txt", "configure.ac", "meson.build", "Makefile", "justfile"):
         path = repo_root / build_file
         if (path.is_file() and _described(path, repo_root)
                 and not _held_back(path, repo_root, held_back)):
             content = path.read_text(encoding="utf-8", errors="replace")
-            lines.extend(manifest_facts.makefile(content) if build_file == "Makefile"
+            lines.extend(manifest_facts.makefile(content, build_file)
+                         if build_file in ("Makefile", "justfile")
                          else manifest_facts.native(build_file, content))
 
     # Monorepo discovery: scan depth 1-2 for the same manifest kinds under
