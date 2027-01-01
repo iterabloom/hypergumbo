@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **521** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 197 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
-- **86755** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21913, of which 12407 are functions, methods or classes
-- **356653** edges, test code included, by type:
-  - calls: 196942
-  - contains: 80669
-  - imports: 34336
-  - references: 21937
-  - instantiates: 16459
-  - module_attr_ref: 3601
-  - other: 2709
+- **522** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 198 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
+- **86879** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21986, of which 12429 are functions, methods or classes
+- **357131** edges, test code included, by type:
+  - calls: 197163
+  - contains: 80790
+  - imports: 34413
+  - references: 21986
+  - instantiates: 16465
+  - module_attr_ref: 3603
+  - other: 2711
 
 ## Package Architecture
 
@@ -284,7 +284,7 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2468.6 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2473.4 | hypergumbo_core/ir.py |
 | `node_text` | function | 1876.0 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1355.0 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1214.9 | hypergumbo_core/ir.py |
@@ -702,6 +702,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.forked_workers`**: Run one piece of work in several forked processes and collect their...
 - **`hypergumbo_core.framework_evidence`**: Evidence that a framework pattern file may label a symbol.
 - **`hypergumbo_core.framework_patterns`**: Framework pattern matching for symbol enrichment (ADR-3aaa).
+- **`hypergumbo_core.framework_roles`**: The framework roles linkers write, and which of them stand for a ca...
 - **`hypergumbo_core.gitleaks`**: Gitleaks integration for secret scanning.
 - **`hypergumbo_core.graph_rows`**: The reverse file walk, and the analysis graph kept as rows to answe...
 - **`hypergumbo_core.graph_select`**: Selecting the files a change affects from a graph of an OLDER tree.
@@ -1180,8 +1181,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 943edd242126
-  commit_count: 12513
+  commit: 10602634e0b8
+  commit_count: 12523
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
