@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **522** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 198 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
-- **86879** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21986, of which 12429 are functions, methods or classes
-- **357131** edges, test code included, by type:
-  - calls: 197163
-  - contains: 80790
-  - imports: 34413
-  - references: 21986
-  - instantiates: 16465
-  - module_attr_ref: 3603
-  - other: 2711
+- **525** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 199 other core modules (11 of them analyzer infrastructure under `analyze/`), 35 CLI, 43 tracker
+- **87189** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22121, of which 12523 are functions, methods or classes
+- **358677** edges, test code included, by type:
+  - calls: 198134
+  - contains: 81089
+  - imports: 34571
+  - references: 22085
+  - instantiates: 16476
+  - module_attr_ref: 3607
+  - other: 2715
 
 ## Package Architecture
 
@@ -284,7 +284,7 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2473.4 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2478.2 | hypergumbo_core/ir.py |
 | `node_text` | function | 1876.0 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1355.0 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1214.9 | hypergumbo_core/ir.py |
@@ -673,6 +673,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.catalogue_inventory`**: WI-vafit — the inventory a USER needs of what this installation knows.
 - **`hypergumbo_core.catalogues_doc`**: Render ``docs/CATALOGUES.md``: the one user-facing page about catal...
 - **`hypergumbo_core.cfg`**: Language-parameterized CFG builder using fringe-based recursive alg...
+- **`hypergumbo_core.change_reach`**: How a change to one function reaches other code, and which test cod...
 - **`hypergumbo_core.check_id_construction`**: Static enforcement of ADR-0034's id-construction discipline (WI-vod...
 - **`hypergumbo_core.check_recorded_producer_input`**: Static enforcement of ADR-0057 §12: cross-backend tests use recorde...
 - **`hypergumbo_core.claims_coverage_guard`**: Per-PR guard for the self-claims COVERAGE question (INV-jojog).
@@ -1113,6 +1114,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.commands.explain`**: ``hypergumbo explain``: one symbol, its source, its callers and its...
 - **`hypergumbo_core.commands.extras`**: Installing and removing the optional parts: grammars, gitleaks, emb...
 - **`hypergumbo_core.commands.handler_slices`**: Handler slices: the per-route-handler forward slices a survey writes.
+- **`hypergumbo_core.commands.impact`**: ``hypergumbo impact``: which tests reach a symbol, and what it can ...
+- **`hypergumbo_core.commands.impact_model`**: The answer of ``hypergumbo impact``: which tests reach a symbol, an...
 - **`hypergumbo_core.commands.io_boundaries`**: ``hypergumbo io-boundaries``: where a repository's code reaches the...
 - **`hypergumbo_core.commands.io_catalogs`**: Which I/O catalogues and overlays a run uses, and what it says abou...
 - **`hypergumbo_core.commands.jank`**: ``hypergumbo jank``: churn over the commit history, joined to a sur...
@@ -1181,8 +1184,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 10602634e0b8
-  commit_count: 12523
+  commit: c4e723b325aa
+  commit_count: 12537
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
