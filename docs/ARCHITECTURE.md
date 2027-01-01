@@ -15,15 +15,15 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **520** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 196 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
-- **86720** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21902, of which 12403 are functions, methods or classes
-- **356476** edges, test code included, by type:
-  - calls: 196841
-  - contains: 80638
-  - imports: 34312
-  - references: 21924
-  - instantiates: 16457
-  - module_attr_ref: 3595
+- **521** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 197 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
+- **86755** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21913, of which 12407 are functions, methods or classes
+- **356653** edges, test code included, by type:
+  - calls: 196942
+  - contains: 80669
+  - imports: 34336
+  - references: 21937
+  - instantiates: 16459
+  - module_attr_ref: 3601
   - other: 2709
 
 ## Package Architecture
@@ -650,6 +650,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.arbitration`**: The arbitration policy: precedence among a language's producers (AD...
 - **`hypergumbo_core.argument_fit`**: Does an argument fit a parameter? The judgment the overload choice ...
 - **`hypergumbo_core.arguments`**: What a call's own code states about each argument: ``meta["argument...
+- **`hypergumbo_core.ast_walk`**: One ``ast.walk`` of a module, kept while the module lives.
 - **`hypergumbo_core.audit_findings`**: Parser and validator for the audit-findings document format.
 - **`hypergumbo_core.axis_drift`**: Field-agnostic AST drift detector for axis-bearing canonical regist...
 - **`hypergumbo_core.axis_meta_keys`**: Canonical registry of ``Symbol.meta`` and ``Edge.meta`` key names.
@@ -1179,8 +1180,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: a9251a67e1ad
-  commit_count: 12497
+  commit: 943edd242126
+  commit_count: 12513
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
