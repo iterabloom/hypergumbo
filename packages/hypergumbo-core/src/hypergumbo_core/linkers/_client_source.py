@@ -213,8 +213,9 @@ def parse_client_source(path: Path) -> ClientSource | None:
     try:
         data = read_source_bytes(path)
         with warnings.catch_warnings():
-            # The scanned code's own (an invalid escape), not this tool's.
-            warnings.simplefilter("ignore", SyntaxWarning)
+            # The scanned code's own, not this tool's: an invalid escape is a
+            # SyntaxWarning from Python 3.12 and a DeprecationWarning before.
+            warnings.simplefilter("ignore")
             tree = ast.parse(data)
     except (OSError, SyntaxError, ValueError):
         return None

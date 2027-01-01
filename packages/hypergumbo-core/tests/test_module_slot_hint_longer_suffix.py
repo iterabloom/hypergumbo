@@ -220,19 +220,24 @@ class TestTheModuleSlotRefusesAMoreQualifiedOwner:
             "  get (url: string) { return url },\n"
             "}\n"
         )
-        # koel's own spelling: a generic call, ``http.get<User>(...)``,
-        # which reaches the pipeline as a module_attr_ref on the alias.
+        # koel's own spelling is a generic call, ``http.get<User>(...)``. The
+        # method read as a value reaches the pipeline as a module_attr_ref on
+        # the alias, the shape that holds the module hint.
         (services / "authService.ts").write_text(
             "import { http } from '@/services/http'\n"
             "\n"
             "export const authService = {\n"
             "  me: async () => await http.get<User>('me'),\n"
+            "  read: () => { const load = http.get; return load },\n"
             "}\n"
         )
         raw = [e.to_dict() for e in analyze_javascript(tmp_path).edges]
         edges = _rehydrate_io_boundary_edges(raw)
         reached = [e for e in edges if "@/services/http.get" in e.dst]
         assert reached, sorted(e.dst for e in edges)  # reach
+        calls = [e for e in edges if (e.meta or {}).get("callee_name") == "get"]
+        assert calls, sorted(e.dst for e in edges)  # reach
+        reached += calls
         tag_io_boundaries(edges, {
             "typescript": load_catalog("typescript"),
             "javascript": load_catalog("javascript"),
