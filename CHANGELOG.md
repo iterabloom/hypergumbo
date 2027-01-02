@@ -37,6 +37,7 @@ Rust and Go method calls reach the right function more often, more built-in type
 
 ### Fixed
 
+- **`verify-claims` knows that `statistics.NormalDist` and `_stat` read and write nothing.**
 - **A file size limit given to one `run_survey` call no longer applies to the next analysis** in the same process.
 - **Functions assigned to a member are in the map** (`exports.get = …`, `res.send = function …`), so JavaScript calls reach them.
 - **A JavaScript module that exports a function still offers its other exports.** `lib.extra()` was left unresolved.

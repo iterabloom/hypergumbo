@@ -37,6 +37,7 @@ granted separately, with its own date (see ``WITHHELD``'s comment).
 from __future__ import annotations
 
 import datetime as _dt
+import importlib
 import pathlib
 
 import pytest
@@ -200,3 +201,16 @@ class TestTheGrantsPermitACleanVerdict:
     def test_a_third_party_package_still_withholds(self) -> None:
         coverage = compute_boundary_coverage(_call_into("httpx", "get"), {"python"}, CATALOGS)
         assert coverage.complete is False and "httpx" in coverage.reason
+
+
+@pytest.mark.parametrize("module, members", [
+    ("statistics.NormalDist", {"cdf", "from_samples", "inv_cdf", "overlap", "pdf", "quantiles", "samples", "zscore",
+                               "mean", "median", "mode", "stdev", "variance"}),
+    ("_stat", {"S_IFMT", "S_IMODE", "S_ISDIR", "S_ISLNK", "S_ISREG", "filemode"}),
+])
+def test_the_slot_a_type_backend_names_is_vouched_itself(module: str, members: set[str]) -> None:
+    """Matching is exact: ``statistics`` says nothing of its class, nor ``stat`` of the C module behind it."""
+    assert CATALOGS["python"].module_io_is_enumerated(module)
+    parent, _, name = module.rpartition(".")
+    home = getattr(importlib.import_module(parent), name) if parent else importlib.import_module(name)
+    assert members <= set(dir(home))

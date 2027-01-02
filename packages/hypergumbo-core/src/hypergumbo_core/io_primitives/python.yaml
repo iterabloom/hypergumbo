@@ -2367,6 +2367,24 @@ module_completeness:
   - module: statistics
     completeness: complete
     retrieved: "2026-08-15"
+  - module: statistics.NormalDist
+    completeness: complete
+    retrieved: "2027-01-02"
+    types_read: "2027-01-02"
+    notes: >-
+      Read in CPython 3.12 statistics.py: a mean and a deviation held in
+      memory. cdf, pdf, inv_cdf, quantiles, overlap, zscore, from_samples and
+      the arithmetic compute on them; samples(n, seed=) draws from
+      random.Random, whose own seeding is random's. The `statistics` entry
+      does not reach the class, which a type backend names.
+  - module: _stat
+    completeness: complete
+    retrieved: "2027-01-02"
+    types_read: "2027-01-02"
+    notes: >-
+      The C module `stat` re-exports, and a type backend's label for its
+      functions: S_IMODE, S_IFMT, the S_IS* tests and filemode compute on a
+      mode number the caller holds. It opens and reads nothing.
   - module: textwrap
     completeness: complete
     retrieved: "2026-08-15"
