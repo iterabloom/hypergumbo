@@ -717,9 +717,10 @@ def _strip_backend_flag(
 
 
 def _strip_scip_index_flag(
-    argv: list[str], parser: argparse.ArgumentParser,
+    argv: list[str], parser: argparse.ArgumentParser, flag: str,
 ) -> tuple[list[str], list[str]]:
-    """Remove every ``--scip-index [DIR=]FILE`` from argv, wherever it sits.
+    """Remove every ``flag [DIR=]FILE`` from argv, wherever it sits, for
+    ``--scip-index`` and ``--trial-scip-index``.
 
     As ``_strip_backend_flag`` does, and for the same reason. What the values
     say is checked by ``supplied_index``, once the repository is known.
@@ -730,22 +731,24 @@ def _strip_scip_index_flag(
     while idx < len(argv) and argv[idx] != "--":
         token = argv[idx]
         idx += 1
-        if token == "--scip-index":
+        if token == flag:
             value = argv[idx] if idx < len(argv) else ""
             idx += 1
-        elif token.startswith("--scip-index="):
+        elif token.startswith(f"{flag}="):
             value = token.split("=", 1)[1]
         else:
             rest.append(token)
             continue
         if not value or value.startswith("-"):
-            parser.error("argument --scip-index: expected one argument")
+            parser.error(f"argument {flag}: expected one argument")
         values.append(value)
     return rest + argv[idx:], values
 
 
-def _settle_scip_indexes(args: argparse.Namespace, scip_indexes: list[str]) -> frozenset[str]:
-    """Check and record what ``--scip-index`` was given; the backends that read one.
+def _settle_scip_indexes(
+    args: argparse.Namespace, scip_indexes: list[str], trial_indexes: list[str],
+) -> frozenset[str]:
+    """Check and record the indexes that were given; the backends that read one.
 
     Called for every command, without the flag too: that clears the record.
     A command that names no repository, or reads a finished survey
@@ -753,9 +756,12 @@ def _settle_scip_indexes(args: argparse.Namespace, scip_indexes: list[str]) -> f
     """
     path = getattr(args, "path", None)
     used = isinstance(path, str) and Path(path).is_dir() and not getattr(args, "input", None)
-    if scip_indexes and not used:
-        print("hypergumbo: --scip-index is not used: nothing is analysed here", file=sys.stderr)
-    return settle_supplied_indexes(scip_indexes if used else [], Path(path) if used and path else Path())
+    if (scip_indexes or trial_indexes) and not used:
+        flag = "--scip-index" if scip_indexes else "--trial-scip-index"
+        print(f"hypergumbo: {flag} is not used: nothing is analysed here", file=sys.stderr)
+    return settle_supplied_indexes(
+        scip_indexes if used else [], Path(path) if used and path else Path(),
+        trials=trial_indexes if used else [])
 
 
 def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
@@ -1114,7 +1120,8 @@ def _main(argv: Optional[List[str]]) -> int:
     # the user's mental model ("--backend rust-analyzer ran, so the SCIP
     # backend ran") is corrected before any analysis (WI-jinoh / BUG-06).
     argv, backend_choices = _strip_backend_flag(argv, parser)
-    argv, scip_indexes = _strip_scip_index_flag(argv, parser)
+    argv, scip_indexes = _strip_scip_index_flag(argv, parser, "--scip-index")
+    argv, trial_indexes = _strip_scip_index_flag(argv, parser, "--trial-scip-index")
 
     # If the first positional doesn't name a known subcommand AND clearly
     # isn't a path (no path separators, no leading dot/tilde, doesn't exist
@@ -1158,6 +1165,7 @@ def _main(argv: Optional[List[str]]) -> int:
 
     # argparse takes an unambiguous beginning of a flag (``--scip-i``) for it.
     scip_indexes += args.scip_index or []
+    trial_indexes += args.trial_scip_index or []
     if scip_indexes and "tree-sitter" in backend_choices:
         parser.error("argument --scip-index: --backend tree-sitter means no type-checker "
                      "backend, so an index for one cannot be given with it")
@@ -1208,7 +1216,7 @@ def _main(argv: Optional[List[str]]) -> int:
               file=sys.stderr)
         return 2
     try:
-        return _dispatch(args, backend_choices, debug_flag, scip_indexes)
+        return _dispatch(args, backend_choices, debug_flag, scip_indexes, trial_indexes)
     finally:
         restore_analysis_root(previous_root)
 
@@ -1249,6 +1257,7 @@ def _commands_that_analyse() -> "frozenset[Callable[[argparse.Namespace], int]]"
 def _dispatch(
     args: argparse.Namespace, backend_choices: list[str], debug_flag: bool,
     scip_indexes: list[str],
+    trial_indexes: list[str],
 ) -> int:
     """Run the parsed command under the root ``_main`` declared (see ``_main``)."""
     import logging
@@ -1258,7 +1267,7 @@ def _dispatch(
     # First, because a backend that reads a supplied index is not run: neither
     # its program nor the user's consent is looked for below.
     try:
-        supplied = _settle_scip_indexes(args, scip_indexes)
+        supplied = _settle_scip_indexes(args, scip_indexes, trial_indexes)
     except SuppliedIndexError as exc:
         print(f"hypergumbo: error: {exc}", file=sys.stderr)
         return 2

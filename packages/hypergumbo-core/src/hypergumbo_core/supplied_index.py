@@ -30,6 +30,17 @@ inside the repository, otherwise the root. Nothing searches for a directory
 that fits. (``.=FILE`` is how to write a FILE whose path holds a ``=``.) ``metadata.project_root`` is a path on another machine: it is not
 read, and it is removed from what is handed on.
 
+A TRIAL. An index made by a tool no backend reads is refused, unless it is
+given with ``--trial-scip-index``. It is then checked, placed and joined as
+any other, under the name :data:`TRIAL`, and ``scip.trial`` adds what it says
+to the built-in analyzers' map. Of a scip-java index a trial reads the
+documents the Java backend does not cover (Scala); an index of any other
+backend's tool is that backend's. A trial's tool is unknown, so a position it
+gives no encoding for is read both as UTF-16 units and as bytes, and a name
+that is not one plain word, or that the C# compiler made up (``Finalize``,
+``op_Addition``), is not compared. Nor is one the index also records a use at:
+a C macro wrote it, and the source holds the macro's name there.
+
 SEVERAL INDEXES. Those of one backend are joined as the backends join their
 own runs: paths are made relative to the repository root and the messages are
 laid end to end, which protobuf reads as one index. A file that two indexes
@@ -99,6 +110,13 @@ PRODUCERS: Dict[str, str] = {
     "scip-typescript": "scip_typescript",
 }
 
+#: What an index given with ``--trial-scip-index`` has for a backend.
+TRIAL = "scip_trial"
+
+#: The source files of a shipped backend's tool that its backend covers, for
+#: the one tool that also indexes a language its backend does not.
+_COVERED_SUFFIXES = {"scip-java": (".java", ".kt", ".kts")}
+
 #: The backends whose tools leave ``Document.position_encoding`` unset and
 #: count as their compilers do, in UTF-16 units. The others count bytes.
 _UTF16_BY_DEFAULT = frozenset({"scip_java", "scip_python", "scip_typescript"})
@@ -149,16 +167,18 @@ def cache_token(repo_root: Path, environ: Optional[Mapping[str, str]] = None) ->
 
     Order is part of it: of two indexes describing one file, the first wins.
     """
-    given = [(one.directory, one.digest) for one in supplied_indexes(repo_root, environ)]
+    given = [(one.backend, one.directory, one.digest) for one in supplied_indexes(repo_root, environ)]
     return f"scip-{_digest(json.dumps(given).encode())[:12]}" if given else ""
 
 
 def settle_supplied_indexes(
     options: Sequence[str], repo_root: Path, *,
+    trials: Sequence[str] = (),
     environ: Optional[MutableMapping[str, str]] = None,
     has_package: Optional[Callable[[str], bool]] = None,
 ) -> FrozenSet[str]:
-    """Check what ``--scip-index`` was given and record it for the run.
+    """Check what ``--scip-index`` (``options``) and ``--trial-scip-index``
+    (``trials``) were given and record it for the run.
 
     Returns the backends that read one. Raises :class:`SuppliedIndexError` for
     the first option that cannot be used. With no option the variable is
@@ -166,13 +186,13 @@ def settle_supplied_indexes(
     """
     env = os.environ if environ is None else environ
     env.pop(SUPPLIED_INDEX_ENV_VAR, None)
-    if not options:
+    if not options and not trials:
         return frozenset()
     root = repo_root.resolve()
-    given: Dict[Tuple[str, str], SuppliedIndex] = {}
-    for option in options:
-        one = _accepted(option, root, has_package)
-        given.setdefault((one.directory, one.digest), one)
+    given: Dict[Tuple[str, str, str], SuppliedIndex] = {}
+    for option, trial in [*((o, False) for o in options), *((o, True) for o in trials)]:
+        one = _accepted(option, root, has_package, trial)
+        given.setdefault((one.backend, one.directory, one.digest), one)
     env[SUPPLIED_INDEX_ENV_VAR] = json.dumps({"repository": str(root), "indexes": [*given.values()]})
     return supplied_backends(root, env)
 
@@ -227,7 +247,7 @@ def take_supplied_index(
 
 
 def _accepted(
-    option: str, root: Path, has_package: Optional[Callable[[str], bool]],
+    option: str, root: Path, has_package: Optional[Callable[[str], bool]], trial: bool = False,
 ) -> SuppliedIndex:
     """One ``[DIR=]FILE`` as a :class:`SuppliedIndex`, or the reason it is none."""
     before, separator, after = option.partition("=")
@@ -235,11 +255,16 @@ def _accepted(
     data = _read(str(file))
     index = _parsed(data, str(file))
     producer = index.metadata.tool_info.name
-    if producer not in PRODUCERS:
+    if trial:
+        if producer in PRODUCERS and producer not in _COVERED_SUFFIXES:
+            raise SuppliedIndexError(
+                f"{file} was made by {producer}, which hypergumbo reads: give it with --scip-index")
+    elif producer not in PRODUCERS:
         raise SuppliedIndexError(
             f"{file} was made by {_printable(producer)!r}, which hypergumbo does not read. "
-            f"It reads an index made by {', '.join(PRODUCERS)}")
-    if not (has_package or backend_presence.has_package)(producer):
+            f"It reads an index made by {', '.join(PRODUCERS)}. "
+            f"To try this one, as an experiment: --trial-scip-index")
+    elif not (has_package or backend_presence.has_package)(producer):
         raise SuppliedIndexError(
             f"reading {file} needs the hypergumbo-lang package for {producer}. "
             f"To set it up:  hypergumbo install-backend {producer}")
@@ -252,7 +277,7 @@ def _accepted(
         start = holder if holder.is_relative_to(root) else root
     directory = start.relative_to(root).as_posix()
     accepted = SuppliedIndex(
-        PRODUCERS[producer], str(holder / file.name), "" if directory == "." else directory, _digest(data))
+        TRIAL if trial else PRODUCERS[producer], str(holder / file.name), "" if directory == "." else directory, _digest(data))
     _require_a_usable_document(index, accepted, root)
     return accepted
 
@@ -271,7 +296,8 @@ def _require_a_usable_document(index: Any, accepted: SuppliedIndex, root: Path) 
             f"was made. Make the index again from this revision")
     raise SuppliedIndexError(
         f"no file that {accepted.file} describes is under {where}. "
-        f"Say which directory its paths start from: --scip-index DIR={accepted.file}")
+        f"Say which directory its paths start from: "
+        f"--{'trial-' if accepted.backend == TRIAL else ''}scip-index DIR={accepted.file}")
 
 
 def _read(file: str) -> bytes:
@@ -324,8 +350,11 @@ def _judged(
     """``(document, path, why it cannot be used, whether a name was compared)``
     for each document, the reason ``""`` for a usable one. The path is from the repository root; of a document outside it
     only the file's name is given, since the rest is somebody's machine."""
+    covered = _COVERED_SUFFIXES.get(index.metadata.tool_info.name, ()) if one.backend == TRIAL else ()
     for document in index.documents:
         path = posixpath.normpath(posixpath.join(one.directory, document.relative_path))
+        if path.endswith(covered):  # the backend's, not the trial's: endswith(()) is False
+            continue
         source: Optional[bytes] = None
         outside = posixpath.isabs(path) or ntpath.isabs(path) or path.split("/")[0] == ".."
         if not outside:
@@ -348,27 +377,40 @@ def _judged(
 def _describes(document: Any, source: bytes, backend: str) -> Optional[bool]:
     """Whether every definition the source should spell is where ``document``
     has it; ``None`` when it holds none to compare."""
-    encoding = document.position_encoding or (2 if backend in _UTF16_BY_DEFAULT else 1)
+    if document.position_encoding:
+        encodings: Tuple[int, ...] = (document.position_encoding,)
+    elif backend == TRIAL:
+        encodings = (2, 1)
+    else:
+        encodings = (2 if backend in _UTF16_BY_DEFAULT else 1,)
     information = {info.symbol: info for info in document.symbols}
     names_at: Dict[Tuple[int, int, int], Set[str]] = {}
+    written_by_a_macro = {
+        tuple(o.range) for o in document.occurrences if not o.symbol_roles & _ROLE_DEFINITION
+    } if backend == TRIAL else frozenset()
     for occurrence in document.occurrences:
         at = tuple(occurrence.range)
         if len(at) == 4 and at[0] == at[2]:
             at = (at[0], at[1], at[3])
         # Nothing to compare with: no position, an empty one, or several lines.
         if occurrence.symbol_roles & _ROLE_DEFINITION and len(at) == 3 and at[1] != at[2]:
-            names_at.setdefault(at, set()).add(
-                _written_name(occurrence.symbol, information.get(occurrence.symbol)))
+            name = _written_name(occurrence.symbol, information.get(occurrence.symbol))
+            if backend == TRIAL and (at in written_by_a_macro or not _PLAIN_NAME.fullmatch(name)):
+                name = ""
+            names_at.setdefault(at, set()).add(name)
     compared = {at: names for at, names in names_at.items() if "" not in names}
     lines = source.split(b"\n")
-    return all(
-        any(_reads(text, name) for text in _texts_at(lines, at, encoding) for name in names)
-        for at, names in compared.items()
+    return any(
+        all(any(_reads(text, name) for text in texts_at(lines, at, encoding) for name in names)
+            for at, names in compared.items())
+        for encoding in encodings
     ) if compared else None
 
 
 _QUOTES = "`'\""
 _LOCAL_HOVER = re.compile(r"```ts\n(?:var|\(parameter\)) ([\w$]+)")
+#: A name a trial compares: one word, and not one the C# compiler makes up.
+_PLAIN_NAME = re.compile(r"(?!Finalize$|op_[A-Z])\w+")
 _ACCESSOR = re.compile(r"<[gs]et>")
 
 
@@ -403,7 +445,7 @@ def _reads(text: str, name: str) -> bool:
     )
 
 
-def _texts_at(lines: Sequence[bytes], at: Tuple[int, int, int], encoding: int) -> List[str]:
+def texts_at(lines: Sequence[bytes], at: Tuple[int, int, int], encoding: int) -> List[str]:
     """What the source holds at ``(line, start, end)``, nothing past its last line.
 
     Two readings on a line that opens with a byte-order mark, which some tools

@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **536** Python modules: 167 in the language packages, of which 125 register an analyzer; 72 linkers (Protocol 11, Bridge 12, Framework 38, Infrastructure 11); 204 other core modules (11 of them analyzer infrastructure under `analyze/`), 37 CLI, 45 tracker
-- **88098** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22622, of which 12791 are functions, methods or classes
-- **363043** edges, test code included, by type:
-  - calls: 200525
-  - contains: 81930
-  - imports: 35133
-  - references: 22419
-  - instantiates: 16595
-  - module_attr_ref: 3679
-  - other: 2762
+- **537** Python modules: 167 in the language packages, of which 125 register an analyzer; 72 linkers (Protocol 11, Bridge 12, Framework 38, Infrastructure 11); 205 other core modules (11 of them analyzer infrastructure under `analyze/`), 37 CLI, 45 tracker
+- **87783** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22556, of which 12748 are functions, methods or classes
+- **361620** edges, test code included, by type:
+  - calls: 199715
+  - contains: 81650
+  - imports: 35025
+  - references: 22342
+  - instantiates: 16518
+  - module_attr_ref: 3613
+  - other: 2757
 
 ## Package Architecture
 
@@ -284,14 +284,14 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2497.3 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2502.1 | hypergumbo_core/ir.py |
 | `node_text` | function | 1881.1 | hypergumbo_core/analyze/base.py |
-| `Span` | class | 1370.4 | hypergumbo_core/ir.py |
+| `Span` | class | 1373.4 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1226.7 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1113.8 | hypergumbo_core/analyze/base.py |
 | `iter_tree` | function | 1083.2 | hypergumbo_core/tree_walk.py |
-| `Edge` | class | 1008.8 | hypergumbo_core/ir.py |
-| `AnalysisRun` | class | 919.3 | hypergumbo_core/ir.py |
+| `Edge` | class | 1013.2 | hypergumbo_core/ir.py |
+| `AnalysisRun` | class | 923.6 | hypergumbo_core/ir.py |
 | `FileAnalysis` | class | 743.2 | hypergumbo_core/analyze/base.py |
 | `make_symbol_id` | function | 738.7 | hypergumbo_core/analyze/base.py |
 | `find_files` | function | 660.1 | hypergumbo_core/discovery.py |
@@ -439,13 +439,11 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `build-source-grammars` | Build tree-sitter grammars that are not available on PyPI. |
 | `bump-version` | Version bump script for multi-package hypergumbo. |
 | `dev-install` | Dev install for hypergumbo monorepo. |
-| `install-embeddings` | Install embedding dependencies for hypergumbo. |
 | `install-hooks` | (no description) |
 | `loop-toggle` | Toggle autonomous mode on/off with support for multiple modes. |
 | `stop-hook-preview` | stop-hook-preview — Dry-run stop hook simulator. |
 | `tracker` | Thin wrapper for hypergumbo-tracker CLI. |
 | `tracker-textconv` | Git textconv driver for hypergumbo-tracker .ops files. |
-| `uninstall-embeddings` | Uninstall embedding dependencies from hypergumbo. |
 
 ### Analysis & Bakeoff
 
@@ -457,7 +455,6 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `bakeoff-deep` | bakeoff-deep - Feature-focused hypergumbo bakeoff runner |
 | `bakeoff-deep-reflect` | bakeoff-deep-reflect - LLM-driven qualitative assessment of hypergumbo outputs |
 | `changelog-date-bucket` | Rewrite CHANGELOG.md's "## [Unreleased]" into date-grouped subheadings. |
-| `compute_probe_embeddings.py` | Compute probe embeddings for sketch_embeddings.py. |
 | `generate-architecture` | Generate ARCHITECTURE.md using hypergumbo to analyze itself. |
 | `generate-schema` | Generate JSON Schema from hypergumbo's Python dataclasses. |
 | `hypergumbo_diag.py` | hypergumbo_diag.py - Unified diagnostic script for hypergumbo bakeoff analysis |
@@ -779,6 +776,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.receiver_origin`**: Where a receiver nobody could type came from: ``meta["receiver_orig...
 - **`hypergumbo_core.record_dicts`**: Records shown as their dicts: the survey's nodes and edges without ...
 - **`hypergumbo_core.reference_candidates`**: Which declarations a name written in a file can refer to.
+- **`hypergumbo_core.repo_cache`**: Where a repository's cached results live.
 - **`hypergumbo_core.repo_fingerprint`**: Repository fingerprint: spec-defined hash of analyzed code state.
 - **`hypergumbo_core.repo_tier_offer`**: ADR-0047 ruling 9 — the developer-audience offer, and the decision ...
 - **`hypergumbo_core.reproducible`**: ``survey --reproducible``: the fixed values a byte-reproducible sur...
@@ -800,6 +798,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.scip.read`**: Reading a SCIP index from its bytes, whichever form its positions a...
 - **`hypergumbo_core.scip.resolve`**: Resolve a SCIP symbol to the record it names, in the Document that ...
 - **`hypergumbo_core.scip.sites`**: Every occurrence of a SCIP index, by the token it sits on: the site...
+- **`hypergumbo_core.scip.trial`**: Add what an index no backend reads says to the built-in analyzers' ...
 - **`hypergumbo_core.scip_go_install`**: Availability probes for the scip-go backend.
 - **`hypergumbo_core.scip_java_install`**: Availability probes for the scip-java backend.
 - **`hypergumbo_core.scip_python_install`**: Availability probes for the scip-python backend (WI-nanom).
@@ -814,7 +813,6 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.selection_shadow`**: Shadow-mode comparison: what coverage WOULD have selected, versus w...
 - **`hypergumbo_core.shared_files_notice`**: One line on the first analysis after shared catalogue files arrived.
 - **`hypergumbo_core.signature_axis`**: The callable-signature axis: what ``Symbol.signature`` is for (ADR-...
-- **`hypergumbo_core.sketch_embeddings`**: Embedding-based utilities for sketch generation.
 - **`hypergumbo_core.slice`**: Graph slicing for LLM context extraction.
 - **`hypergumbo_core.spec_validator`**: Spec-vs-data validator stage (ADR-0033, INV-sugat).
 - **`hypergumbo_core.started_programs`**: What a program a test started could have done that the test's own p...
@@ -1121,7 +1119,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.commands.dead_code`**: ``hypergumbo dead-code-maybe``: production callables no entry point...
 - **`hypergumbo_core.commands.dead_code_evidence`**: What ``dead-code-maybe`` weighs before it reports a callable.
 - **`hypergumbo_core.commands.explain`**: ``hypergumbo explain``: one symbol, its source, its callers and its...
-- **`hypergumbo_core.commands.extras`**: Installing and removing the optional parts: grammars, gitleaks, emb...
+- **`hypergumbo_core.commands.extras`**: Installing and removing the optional parts: grammars, gitleaks, bac...
 - **`hypergumbo_core.commands.handler_slices`**: Handler slices: the per-route-handler forward slices a survey writes.
 - **`hypergumbo_core.commands.impact`**: ``hypergumbo impact``: which tests reach a symbol, or a change, and...
 - **`hypergumbo_core.commands.impact_change`**: The answer of ``hypergumbo impact`` with no symbol: what the change...
@@ -1197,8 +1195,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: f845c8252469
-  commit_count: 12593
+  commit: d299fe83bb33
+  commit_count: 12600
   hypergumbo: 12.0.0
   python: 3.12.3
 -->

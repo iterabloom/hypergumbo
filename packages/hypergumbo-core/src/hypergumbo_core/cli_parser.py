@@ -200,6 +200,17 @@ For help on ALL commands:   hypergumbo --help --all"""
             "is left to the built-in analyzer, and a warning counts those."
         ),
     )
+    p.add_argument(
+        "--trial-scip-index",
+        metavar="[DIR=]FILE",
+        action="append",
+        help=(
+            "Experimental. Like --scip-index, for an index made by a tool "
+            "hypergumbo has no backend for (scip-dotnet, scip-clang, or "
+            "scip-java for Scala). What the index says is added to what the "
+            "built-in analyzer found, and is marked scip_trial in the output."
+        ),
+    )
 
     sub = p.add_subparsers(dest="command")
 

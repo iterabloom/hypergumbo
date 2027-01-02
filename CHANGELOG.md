@@ -19,6 +19,7 @@ Rust and Go method calls reach the right function more often, more built-in type
 ### Added
 
 - **`--scip-index [DIR=]FILE` uses a SCIP index made elsewhere, in CI for example**, instead of running the indexer or the project's build.
+- **`--trial-scip-index` tries an index from a tool without a backend** (scip-dotnet, scip-clang; Scala through scip-java). Experimental.
 - **A test that calls the app through its test client is linked to the handler** (`TestClient(app).post("/orders")`, Flask, Django, `httpx`, or a pytest fixture that returns one), so `test-coverage` and reverse slices see it.
 - **An AWS Lambda handler is linked to its declaration** in a SAM, CloudFormation or `serverless.yml` file, so it no longer reads as dead code.
 - **A request through a client object is linked to its handler**: an `axios.create()` instance, Angular's `HttpClient`, `requests.Session`, `httpx.Client` or `aiohttp.ClientSession`, base URL included.

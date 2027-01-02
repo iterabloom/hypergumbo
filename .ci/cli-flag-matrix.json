@@ -4,6 +4,7 @@
     "--debug",
     "--help",
     "--scip-index",
+    "--trial-scip-index",
     "--version",
     "-h"
   ],

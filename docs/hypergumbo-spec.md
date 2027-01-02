@@ -358,6 +358,8 @@ The scip-java backend (`hypergumbo trust-backend scip-java [PATH]`) runs a Maven
 
 The run's `toolchain.supplied_index` says which tool and version made each index, where its paths start, its SHA-256, and how many of the files used could not be checked. The results cache keys on the same content and directory. The choice travels to the analyzers in `HYPERGUMBO_SCIP_INDEX`, which only the flag writes and every run without it clears; no config file has a key for it.
 
+`--trial-scip-index [DIR=]FILE` (repeatable) takes an index made by a tool no backend reads, such as scip-dotnet or scip-clang, or the Scala files of a scip-java index; `--scip-index` refuses those with exit 2. It is an experiment, for deciding whether a backend is worth writing (`hypergumbo_core.scip.trial`). The index's links are added to the built-in analyzer's nodes, each with `scip_trial` in its `origin`; a notice on stderr and in the `scip_trial` run says so. Calls to code outside the repository are not imported, and a call in a declaration the built-in analyzer did not record is not either.
+
 ### Configuration files
 
 Two optional TOML tiers, both absent by default (ADR-0045):

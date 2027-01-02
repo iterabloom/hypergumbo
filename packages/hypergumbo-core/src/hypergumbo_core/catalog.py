@@ -723,6 +723,9 @@ _BUILTIN_PIPELINE_PASS_IDS: frozenset[str] = frozenset({
     # the merged records' origin_run_id joins to; their ``origin`` keeps the
     # two PRODUCERS' pass ids, since those are who observed the declaration.
     "producer-merge",
+    # scip/trial.py — what an index given with --trial-scip-index adds. Runs,
+    # and records a run, only when one was given.
+    "scip_trial",
 })
 
 # Synthetic-pass provenance IDs (ADR-0044). A few pipeline-level synthesis /

@@ -735,6 +735,11 @@ def run_survey(
             f"{len(_merge_report.ambiguous)} left ambiguous"
         )
 
+    # --trial-scip-index: what an index no backend reads says is added here,
+    # against the merged records, and like them before the first consumer.
+    from ..scip.trial import add_trial_index
+    add_trial_index(repo_root, all_symbols, all_edges, analysis_runs)
+
     # Refine framework list using import evidence (post-analysis validation).
     # Frameworks detected from manifests are cross-referenced against actual
     # import edges to distinguish production frameworks from dev/test-only ones.
