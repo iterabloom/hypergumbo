@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **537** Python modules: 167 in the language packages, of which 125 register an analyzer; 72 linkers (Protocol 11, Bridge 12, Framework 38, Infrastructure 11); 205 other core modules (11 of them analyzer infrastructure under `analyze/`), 37 CLI, 45 tracker
-- **87783** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22556, of which 12748 are functions, methods or classes
-- **361620** edges, test code included, by type:
-  - calls: 199715
-  - contains: 81650
-  - imports: 35025
-  - references: 22342
-  - instantiates: 16518
-  - module_attr_ref: 3613
-  - other: 2757
+- **538** Python modules: 167 in the language packages, of which 125 register an analyzer; 72 linkers (Protocol 11, Bridge 12, Framework 38, Infrastructure 11); 206 other core modules (11 of them analyzer infrastructure under `analyze/`), 37 CLI, 45 tracker
+- **87838** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22584, of which 12764 are functions, methods or classes
+- **361904** edges, test code included, by type:
+  - calls: 199883
+  - contains: 81701
+  - imports: 35071
+  - references: 22349
+  - instantiates: 16524
+  - module_attr_ref: 3615
+  - other: 2761
 
 ## Package Architecture
 
@@ -203,9 +203,9 @@ A code symbol (function, class, etc.) detected by analysis.
 - `span`: Source location with lines and columns
 - `origin`: Provenance list (INV-jidat). Each element is a pass ID that contributed to this Symbol's existence, ordered chronologically (originating pass first). Single-element lists are the common case. Auto-normalized from scalar str for backward compat. The declared type is ``str | List[str]`` so this accepted-input contract holds at the type level; do NOT narrow it to ``List[str]`` — most producers pass a single scalar pass ID, and narrowing would produce arg-type errors at those call sites under mypy strict (INV-zogud). The stored value is always a list after ``__post_init__``.
 - `origin_run_id`: Unique execution ID of the analysis run
-- `stable_id`: Structural-identity hash within a (qualified_name, module_path) scope (ADR-0035 §1; INV-bazij). Survives BODY edits; does NOT survive rename or move — those are identity-changing operations, because name + qualified_name are hash inputs. Without them, same-shaped symbols in one scope collide (e.g. the zero-param bash functions of one file would share one ID). Serialized as ``<label><16hex>``. The label names the value and the scheme that produced it: ``hgstableid<N>:`` for the tree-sitter / ``ast`` factories (``stable_id_scheme``, ``hypergumbo-stableid-v<N>``), ``hgscipid<N>:`` for an id the rust-analyzer (SCIP) arm minted (``scip_stable_id_scheme``). Like ``fingerprint``'s ``hgfp2:``, the label is readable without the field, so a stable id, a shape id (``hgshapeid<N>:``) and a repo fingerprint (``hgrepofp<N>:``) cannot be mistaken for one another, and two ids from different algorithms never compare equal (ADR-0035 §"Value labels"). Each label is derived from its scheme constant (``identity_schemes.value_label``). The label and the digest are versioned together: a scheme bump relabels every value and moves the digests its change touches (which digests each scheme bump moved is in the spec's ``stable_id_scheme`` version history).
+- `stable_id`: Structural-identity hash within a (qualified_name, module_path) scope (ADR-0035 §1; INV-bazij). Survives BODY edits; does NOT survive rename or move — those are identity-changing operations, because name + qualified_name are hash inputs. Without them, same-shaped symbols in one scope collide (e.g. the zero-param bash functions of one file would share one ID). Serialized as ``<label><16hex>``. The label names the value and the scheme that produced it: ``hgstableid<N>:`` for the tree-sitter / ``ast`` factories (``stable_id_scheme``, ``hypergumbo-stableid-v<N>``), ``hgscipid<N>:`` for an id the rust-analyzer (SCIP) arm minted (``scip_stable_id_scheme``). Like ``fingerprint``'s ``hgfp3:``, the label is readable without the field, so a stable id, a shape id (``hgshapeid<N>:``) and a repo fingerprint (``hgrepofp<N>:``) cannot be mistaken for one another, and two ids from different algorithms never compare equal (ADR-0035 §"Value labels"). Each label is derived from its scheme constant (``identity_schemes.value_label``). The label and the digest are versioned together: a scheme bump relabels every value and moves the digests its change touches (which digests each scheme bump moved is in the spec's ``stable_id_scheme`` version history).
 - `shape_id`: Structural *skeleton* hash — the parse subtree with identifiers, literals, comments, and punctuation STRIPPED (spec §6 ``shape_id``; compute_shape_id), so two symbols with the same code shape but different names/values collide. Compared within-language only (Python uses an ast-based variant). Contrast ``fingerprint``, which KEEPS identifiers/literals — ``shape_id`` is a strict coarsening of it. Serialized as ``hgshapeid<N>:<16hex>`` (``shape_id_scheme``; see ``stable_id`` on the labels).
-- `fingerprint`: Structural *content* hash of the symbol's parse subtree — shape PLUS identifiers and literals, whitespace/ comment-invariant, tagged with the scheme in ``symbol_fingerprint_scheme`` (``hgfp2:``). NOT a raw source-byte hash (ADR-0032). ``None`` for grammarless languages / parse errors / synthetic spans. Producer: fingerprint.py. A ``language=None`` stand-in has no source to hash: its value is a digest of its id, labelled by ``stand_in_fingerprint_scheme`` (``hgstandinfp1:``; ``analyze.base.mint_stand_in_fingerprint``).
+- `fingerprint`: Structural *content* hash of the symbol's parse subtree — shape PLUS identifiers and literals, whitespace/ comment-invariant, tagged with the scheme in ``symbol_fingerprint_scheme`` (``hgfp3:``). NOT a raw source-byte hash (ADR-0032). ``None`` for grammarless languages / parse errors / synthetic spans. Producer: fingerprint.py. A ``language=None`` stand-in has no source to hash: its value is a digest of its id, labelled by ``stand_in_fingerprint_scheme`` (``hgstandinfp1:``; ``analyze.base.mint_stand_in_fingerprint``).
 - `quality`: Score and reason dict for quality assessment
 - `meta`: Optional metadata dict for language-specific information
 - `supply_chain_tier`: Supply-chain distance, from the project, of the code this node stands for (1=first_party, 2=internal_dep, 3=external_dep, 4=derived); a dependency declaration stands for the package it names, a boundary stub for the code it replaces. ADR-0041 §1, spec §14.
@@ -735,6 +735,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.linkers.registry`**: Linker registry for dynamic dispatch.
 - **`hypergumbo_core.manifest_facts`**: What a project's own manifest says to somebody about to work on it.
 - **`hypergumbo_core.member_names`**: Single home for the owner/member separator vocabulary in ``Symbol.n...
+- **`hypergumbo_core.memory_forecast`**: Will this run fit in the memory that is free? Asked once, before an...
 - **`hypergumbo_core.memory_headroom`**: How much more memory this process may take, and the guard that stop...
 - **`hypergumbo_core.meta_key_coherence`**: Producer-side registry gate for ``Edge.meta`` keys (WI-lijaz).
 - **`hypergumbo_core.meta_write_discipline`**: Static enforcement of ``MetaKeySpec.write_discipline`` (INV-hazov).
@@ -1195,8 +1196,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: d299fe83bb33
-  commit_count: 12600
+  commit: a1ca30f8c81a
+  commit_count: 12607
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
