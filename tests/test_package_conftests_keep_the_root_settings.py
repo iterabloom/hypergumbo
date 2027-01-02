@@ -7,6 +7,7 @@ only the root one sets is then not set there. ``HYPERGUMBO_FORCE_HEAVY`` was
 lost that way in one package, whose surveys of small fixtures were refused
 whenever something else on the machine had spoken for its memory.
 """
+# covers: conftest.py, packages/*/tests/conftest.py
 from __future__ import annotations
 
 import ast
