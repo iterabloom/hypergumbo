@@ -184,7 +184,10 @@ class TestAPartialClone:
         assert len(history.read_history(clones["full"])) == 3
 
     def test_the_way_out_it_names_works(self, clones) -> None:
-        fetched = self._git("-C", str(clones["partial"]), "fetch", "-q", "--refetch",
+        # git repacks after a --refetch, in the background by default, and
+        # takes the old packs away under whoever reads them meanwhile.
+        fetched = self._git("-C", str(clones["partial"]), "-c", "gc.autoDetach=false",
+                            "-c", "maintenance.autoDetach=false", "fetch", "-q", "--refetch",
                             "--no-filter", "origin")
         assert fetched.returncode == 0, fetched.stderr
         assert len(history.read_history(clones["partial"])) == 3
