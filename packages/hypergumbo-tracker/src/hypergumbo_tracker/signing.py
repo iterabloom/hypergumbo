@@ -68,7 +68,7 @@ from typing import Any, Protocol
 
 import yaml
 
-from hypergumbo_tracker.models import config_source, is_person
+from hypergumbo_tracker.authority import _is_protected_source, config_source, is_person
 
 NAMESPACE_OP = "hypergumbo-tracker-op"
 NAMESPACE_KRL = "hypergumbo-tracker-krl"
@@ -362,8 +362,6 @@ def find_trust_root(
     read), else ``<tracker_dir>/allowed_signers``; None when the chosen place
     has none.
     """
-    from hypergumbo_tracker.models import _is_protected_source
-
     source = config_source(tracker_dir, protected_root=protected_root)
     if _is_protected_source(source, protected_root):
         assert source is not None

@@ -53,12 +53,10 @@ from hypergumbo_tracker.authority import (
     AGENT,
     PERSON,
     TEMPLATE_NAME,
+    _is_protected_source,
+    config_source,
+    is_person,
 )
-
-# ``X as X``: ``signing.py`` takes these three from here.
-from hypergumbo_tracker.authority import _is_protected_source as _is_protected_source
-from hypergumbo_tracker.authority import config_source as config_source
-from hypergumbo_tracker.authority import is_person as is_person
 from hypergumbo_tracker.user_state import STATE_DIR_XDG
 
 

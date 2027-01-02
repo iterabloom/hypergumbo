@@ -99,7 +99,7 @@ LOG = "keys.log"
 #: reported by ``audit``).
 RENEW_WITHIN = datetime.timedelta(days=30)
 #: A certificate's role, the prefix of its principal (``agent:<account>``):
-#: what root certified, not an op's stored ``by`` (``models.is_person``).
+#: what root certified, not an op's stored ``by`` (``authority.is_person``).
 PERSON_ROLE, AGENT_ROLE = "person", "agent"
 ROLES = (PERSON_ROLE, AGENT_ROLE)
 _ACCOUNT = re.compile(r"[a-z_][a-z0-9_.-]{0,31}")

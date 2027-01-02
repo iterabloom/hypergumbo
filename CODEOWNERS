@@ -53,7 +53,9 @@
 # The worker asks it before a merge: no merge while the scheduled run is red.
 /scripts/scheduled-gate        @josh-iterabloom
 
-# --- Tracker signing: what decides whose signature an entry carries -----------
+# --- Tracker signing: what decides whose signature an entry carries, and who is a person
+/packages/hypergumbo-tracker/src/hypergumbo_tracker/authority.py  @josh-iterabloom
+/packages/hypergumbo-tracker/src/hypergumbo_tracker/protected_config.py  @josh-iterabloom
 /packages/hypergumbo-tracker/src/hypergumbo_tracker/signing.py  @josh-iterabloom
 /packages/hypergumbo-tracker/src/hypergumbo_tracker/keys.py     @josh-iterabloom
 

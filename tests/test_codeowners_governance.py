@@ -131,7 +131,8 @@ def test_the_merge_gate_and_the_signing_code_are_owned() -> None:
     """Each entry names a file that exists: a renamed one would leave the gate unseen."""
     owned = {p for p, owners in _codeowners_entries() if owners}
     tracker = "/packages/hypergumbo-tracker/src/hypergumbo_tracker"
-    for path in ("/scripts/scheduled-gate", f"{tracker}/signing.py", f"{tracker}/keys.py"):
+    signing = [f"{tracker}/{name}.py" for name in ("authority", "protected_config", "signing", "keys")]
+    for path in ("/scripts/scheduled-gate", *signing):
         assert path in owned, path
         assert (REPO_ROOT / path.lstrip("/")).is_file(), path
 
