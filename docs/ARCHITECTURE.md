@@ -15,15 +15,15 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **533** Python modules: 167 in the language packages, of which 125 register an analyzer; 71 linkers (Protocol 11, Bridge 12, Framework 37, Infrastructure 11); 202 other core modules (11 of them analyzer infrastructure under `analyze/`), 37 CLI, 45 tracker
-- **87702** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22406, of which 12680 are functions, methods or classes
-- **361178** edges, test code included, by type:
-  - calls: 199519
-  - contains: 81565
-  - imports: 34882
-  - references: 22255
+- **534** Python modules: 167 in the language packages, of which 125 register an analyzer; 71 linkers (Protocol 11, Bridge 12, Framework 37, Infrastructure 11); 203 other core modules (11 of them analyzer infrastructure under `analyze/`), 37 CLI, 45 tracker
+- **87752** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22439, of which 12695 are functions, methods or classes
+- **361375** edges, test code included, by type:
+  - calls: 199627
+  - contains: 81613
+  - imports: 34894
+  - references: 22279
   - instantiates: 16554
-  - module_attr_ref: 3661
+  - module_attr_ref: 3666
   - other: 2742
 
 ## Package Architecture
@@ -736,6 +736,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.library_signatures`**: The library-signature catalogue: what a library producer RETURNS.
 - **`hypergumbo_core.limits`**: Limits tracking for behavior map output.
 - **`hypergumbo_core.linkers.registry`**: Linker registry for dynamic dispatch.
+- **`hypergumbo_core.manifest_facts`**: What a project's own manifest says to somebody about to work on it.
 - **`hypergumbo_core.member_names`**: Single home for the owner/member separator vocabulary in ``Symbol.n...
 - **`hypergumbo_core.memory_headroom`**: How much more memory this process may take, and the guard that stop...
 - **`hypergumbo_core.meta_key_coherence`**: Producer-side registry gate for ``Edge.meta`` keys (WI-lijaz).
@@ -1194,8 +1195,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: c5e70e2ee9e5
-  commit_count: 12579
+  commit: 9835d47f45cc
+  commit_count: 12584
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
