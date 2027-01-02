@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **535** Python modules: 167 in the language packages, of which 125 register an analyzer; 72 linkers (Protocol 11, Bridge 12, Framework 38, Infrastructure 11); 203 other core modules (11 of them analyzer infrastructure under `analyze/`), 37 CLI, 45 tracker
-- **87943** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22585, of which 12770 are functions, methods or classes
-- **362099** edges, test code included, by type:
-  - calls: 199994
-  - contains: 81797
-  - imports: 34970
-  - references: 22330
-  - instantiates: 16582
-  - module_attr_ref: 3671
-  - other: 2755
+- **536** Python modules: 167 in the language packages, of which 125 register an analyzer; 72 linkers (Protocol 11, Bridge 12, Framework 38, Infrastructure 11); 204 other core modules (11 of them analyzer infrastructure under `analyze/`), 37 CLI, 45 tracker
+- **88098** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22622, of which 12791 are functions, methods or classes
+- **363043** edges, test code included, by type:
+  - calls: 200525
+  - contains: 81930
+  - imports: 35133
+  - references: 22419
+  - instantiates: 16595
+  - module_attr_ref: 3679
+  - other: 2762
 
 ## Package Architecture
 
@@ -291,7 +291,7 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | `TreeSitterAnalyzer` | class | 1113.8 | hypergumbo_core/analyze/base.py |
 | `iter_tree` | function | 1083.2 | hypergumbo_core/tree_walk.py |
 | `Edge` | class | 1008.8 | hypergumbo_core/ir.py |
-| `AnalysisRun` | class | 915.0 | hypergumbo_core/ir.py |
+| `AnalysisRun` | class | 919.3 | hypergumbo_core/ir.py |
 | `FileAnalysis` | class | 743.2 | hypergumbo_core/analyze/base.py |
 | `make_symbol_id` | function | 738.7 | hypergumbo_core/analyze/base.py |
 | `find_files` | function | 660.1 | hypergumbo_core/discovery.py |
@@ -821,6 +821,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.statement_diff`**: Which tests a change to a function needs, from records made BEFORE ...
 - **`hypergumbo_core.statement_narrow`**: Which tests of a local run the by-statement selector leaves out.
 - **`hypergumbo_core.statement_select`**: The by-statement test selector: the tests that ran a changed statem...
+- **`hypergumbo_core.supplied_index`**: Read, check and place the SCIP indexes given with ``--scip-index``.
 - **`hypergumbo_core.supply_chain`**: Supply chain classification for code analysis.
 - **`hypergumbo_core.survey_comparison`**: Telling two surveys of one tree apart: whether they agree, and at w...
 - **`hypergumbo_core.survey_io`**: Consumer-side helper for reading hypergumbo survey maps (WI-mokim).
@@ -1196,8 +1197,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 5c10581c68b4
-  commit_count: 12590
+  commit: f845c8252469
+  commit_count: 12593
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
