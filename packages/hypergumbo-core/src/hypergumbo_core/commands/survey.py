@@ -743,8 +743,11 @@ def run_survey(
 
     # --trial-scip-index: what an index no backend reads says is added here,
     # against the merged records, and like them before the first consumer.
-    from ..scip.trial import add_trial_index
-    add_trial_index(repo_root, all_symbols, all_edges, analysis_runs)
+    # Only then: the module reads SCIP's format and needs protobuf for it.
+    from ..supplied_index import TRIAL, supplied_backends
+    if TRIAL in supplied_backends(repo_root):
+        from ..scip.trial import add_trial_index
+        add_trial_index(repo_root, all_symbols, all_edges, analysis_runs)
 
     # Refine framework list using import evidence (post-analysis validation).
     # Frameworks detected from manifests are cross-referenced against actual

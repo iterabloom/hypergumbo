@@ -12,6 +12,7 @@ asked of ``add_trial_index`` with records made here.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Sequence, Tuple
 
@@ -144,6 +145,12 @@ class TestTheSurvey:
         relations = {(s, d, kind) for s, d, kind in _links(tried, trial=True) + _links(tried, trial=False)}
         assert ("Store", "IStore", "implements") in relations
         assert ("Store", "IStore", "extends") not in relations
+
+    def test_a_run_without_one_needs_no_protobuf(self, shop: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(sys.modules, "hypergumbo_core.scip.trial", None)  # importing it now fails
+        assert _survey(shop)["nodes"]
+        with pytest.raises(AssertionError):  # control: a trial does import it
+            _survey(shop, "--trial-scip-index", str(shop.parent / "shop.scip"))
 
     def test_the_run_says_what_was_read(self, shop: Path) -> None:
         tried = _survey(shop, "--trial-scip-index", str(shop.parent / "shop.scip"))
