@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **535** Python modules: 161 in the language packages, of which 125 register an analyzer; 72 linkers (Protocol 11, Bridge 12, Framework 38, Infrastructure 11); 209 other core modules (11 of them analyzer infrastructure under `analyze/`), 37 CLI, 45 tracker
-- **87677** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22612, of which 12772 are functions, methods or classes
-- **361426** edges, test code included, by type:
-  - calls: 199781
-  - contains: 81537
-  - imports: 34941
-  - references: 22318
-  - instantiates: 16476
-  - module_attr_ref: 3618
-  - other: 2755
+- **536** Python modules: 161 in the language packages, of which 125 register an analyzer; 72 linkers (Protocol 11, Bridge 12, Framework 38, Infrastructure 11); 210 other core modules (11 of them analyzer infrastructure under `analyze/`), 37 CLI, 45 tracker
+- **87757** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22662, of which 12799 are functions, methods or classes
+- **361778** edges, test code included, by type:
+  - calls: 199972
+  - contains: 81615
+  - imports: 34990
+  - references: 22329
+  - instantiates: 16493
+  - module_attr_ref: 3622
+  - other: 2757
 
 ## Package Architecture
 
@@ -684,6 +684,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.confidence_sites`**: Static audit of explicit ``Edge.create(confidence=...)`` sites (WI-...
 - **`hypergumbo_core.construction`**: What a construction runs: its initializer, and the members the lang...
 - **`hypergumbo_core.coverage_census`**: Per-test coverage census and test-trajectory search.
+- **`hypergumbo_core.coverage_report`**: What a coverage report says ran, set beside what the static graph s...
 - **`hypergumbo_core.cxx_value_flow`**: Value flow inside C++ functions: a read's OUT-ARGUMENT to a dangero...
 - **`hypergumbo_core.cycle_log`**: The cycle log: how long a change takes to reach dev, kept append-only.
 - **`hypergumbo_core.cycle_mentions`**: Item rows of the cycle log: when a tracker item was mentioned after...
@@ -1193,8 +1194,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: f1e894c4e289
-  commit_count: 12623
+  commit: 58480a54b041
+  commit_count: 12633
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
