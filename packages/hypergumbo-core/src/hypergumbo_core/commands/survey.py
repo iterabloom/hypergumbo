@@ -655,10 +655,7 @@ def run_survey(
     # Asked before the first file is read: a run that would run out of memory
     # is refused, not stopped halfway (``memory_forecast``).
     from ..memory_forecast import refuse_if_too_heavy
-    refuse_if_too_heavy(
-        repo_root, file_index.all_files(),
-        language_model=include_sketch_precomputed, max_files=max_files,
-    )
+    refuse_if_too_heavy(repo_root, file_index.all_files(), max_files=max_files)
 
     # Detect repo profile (languages, frameworks) with LOC counting.
     # Analyzers will read the same files shortly, so OS cache is warm.

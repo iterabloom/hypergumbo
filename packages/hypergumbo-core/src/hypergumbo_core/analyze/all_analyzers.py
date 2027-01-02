@@ -482,7 +482,7 @@ def _refuse_if_too_heavy(repo_root: Path, max_files: int | None) -> None:
     from ..memory_forecast import refuse_if_too_heavy
 
     index = get_file_index() or FileIndex.build(repo_root, excludes=list(DEFAULT_EXCLUDES))
-    refuse_if_too_heavy(repo_root, index.all_files(), language_model=False, max_files=max_files)
+    refuse_if_too_heavy(repo_root, index.all_files(), max_files=max_files)
 
 
 def run_all_analyzers(

@@ -9,12 +9,11 @@ opens no file, and reads no more than the run's file index already holds.
 THE ESTIMATE, in MB, with S the megabytes of source in the run's file index:
 
 * the analysis: ``150 + 70 * S``;
-* the language model of the sketch's configuration extract, where its
-  libraries are installed: at least ``1750 + 35 * S`` with its weights, and
-  ``1000 + 35 * S`` without them (the libraries load before the weights are
-  looked for);
-* the type checkers that will run: at least ``1000 + 260 * P``, with P the
-  megabytes in their languages, added up, since they run at the same time.
+* the type checkers that will run: at least 1000, and 260 for each megabyte in
+  their languages (170 for scip-typescript), added up, since they run at the
+  same time.
+  One that reads an index given with ``--scip-index`` runs no program, so it
+  is not counted.
 
 THE CHANCE OF RUNNING OUT. The estimate was compared with the measured peak of
 whole surveys on one Linux machine (``_MEASURED``). Each measured survey says
@@ -22,7 +21,7 @@ whole surveys on one Linux machine (``_MEASURED``). Each measured survey says
 that would not have fitted here, each blurred by 10% so that one survey just
 below the line and one just above it do not count as opposite answers. The
 estimate is meant to be high rather than low: no measured survey needed more
-than 1.03 times it, and two with type checkers needed 0.41.
+than 1.09 times it, and some with type checkers needed a third.
 
 THE REFUSAL. At :data:`REFUSE_AT` or more, :class:`RunWouldNotFitError` is
 raised before any file is analysed. It is a ``MemoryPressureError``, so the
@@ -34,12 +33,12 @@ believe it had run.
 
 NOT KNOWN, and so not refused: a machine whose free memory cannot be read (not
 Linux). NOT MEASURED: scip-go, scip-java and rust-analyzer, which are counted
-like the two that were; a number of processors other than six; what another
-program takes after the run has started.
+like the two that were; the reading of a supplied index; a number of
+processors other than six; what another program takes after the run has
+started.
 """
 from __future__ import annotations
 
-import importlib.util
 import math
 import os
 from pathlib import Path
@@ -64,16 +63,19 @@ _CHECKED: "dict[str, tuple[str, ...]]" = {
     "scip_typescript": ("javascript", "typescript"),
 }
 
+#: What a type checker takes for a megabyte of source, where it is not 260.
+_MB_PER_MB = {"scip_typescript": 170}
+
 #: Measured peak / estimate of whole surveys, without and with type checkers.
 _MEASURED: "dict[bool, tuple[float, ...]]" = {
     False: (
-        0.42, 0.44, 0.55, 0.60, 0.63, 0.68, 0.69, 0.77, 0.78, 0.78, 0.79, 0.79, 0.80, 0.81, 0.81,
-        0.82, 0.82, 0.82, 0.83, 0.83, 0.84, 0.84, 0.85, 0.86, 0.86, 0.88, 0.88, 0.89, 0.89, 0.89,
-        0.93, 0.94, 0.94, 0.94, 0.95, 0.96, 0.98, 0.99, 1.02,
+        0.33, 0.33, 0.35, 0.42, 0.43, 0.55, 0.56, 0.57, 0.59, 0.60, 0.60, 0.61, 0.66, 0.67, 0.67,
+        0.69, 0.70, 0.70, 0.71, 0.72, 0.79, 0.81, 0.81, 0.81, 0.83, 0.89, 0.89, 0.90, 0.93, 0.94,
+        0.94, 0.98, 1.08,
     ),
     True: (
-        0.41, 0.41, 0.58, 0.61, 0.73, 0.82, 0.82, 0.84, 0.85, 0.86, 0.87, 0.90, 0.91, 0.92, 0.96,
-        0.97, 0.98, 1.00, 1.03,
+        0.30, 0.30, 0.33, 0.36, 0.44, 0.47, 0.49, 0.52, 0.52, 0.64, 0.65, 0.80, 0.84, 0.85, 1.01,
+        1.02, 1.03, 1.09,
     ),
 }
 
@@ -172,30 +174,20 @@ def _source_mb(files: Iterable[Path], most_files: Optional[int]) -> "dict[str, f
     }
 
 
-def _language_model_mb() -> int:
-    """What the sketch's language model holds before it has read anything."""
-    if importlib.util.find_spec("sentence_transformers") is None:
-        return 0
-    from .sketch_embeddings import EMBEDDING_MODELS, _hf_model_is_cached
-
-    return 1750 if all(map(_hf_model_is_cached, EMBEDDING_MODELS)) else 1000
-
-
 def estimate_mb(
-    source_mb: "dict[str, float]", checked_mb: float, *, language_model: bool,
+    source_mb: "dict[str, float]", checked_mb: "dict[str, float]",
 ) -> "tuple[float, float]":
-    """The estimate without type checkers, and with them on ``checked_mb`` of source."""
-    total = sum(source_mb.values())
-    plain = 150 + 70 * total
-    model = _language_model_mb() if language_model else 0
-    if model:
-        plain = max(plain, model + 35 * total)
-    return plain, max(plain, 1000 + 260 * checked_mb) if checked_mb else plain
+    """The estimate without type checkers, and with them: ``checked_mb`` is the
+    source each one reads."""
+    plain = 150 + 70 * sum(source_mb.values())
+    if not any(checked_mb.values()):
+        return plain, plain
+    return plain, max(plain, 1000 + sum(
+        _MB_PER_MB.get(name, 260) * size for name, size in checked_mb.items()))
 
 
 def forecast(
-    files: Iterable[Path], backends: Collection[str], *,
-    language_model: bool = True, max_files: Optional[int] = None,
+    files: Iterable[Path], backends: Collection[str], *, max_files: Optional[int] = None,
 ) -> Optional[Forecast]:
     """What a run over ``files`` with these type checkers needs; None when the
     free memory is not known. ``max_files`` bounds the analyzers, not the
@@ -211,7 +203,7 @@ def forecast(
     }
     checkers = tuple(name for name, size in by_checker.items() if size)
     source = whole if max_files is None else _source_mb(files, max_files)
-    plain, needed = estimate_mb(source, sum(by_checker.values()), language_model=language_model)
+    plain, needed = estimate_mb(source, by_checker)
     room = max(0, available - max(0, memory_headroom.MIN_AVAILABLE_MB))
     return Forecast(
         estimate_mb=round(needed), room_mb=room,
@@ -220,17 +212,16 @@ def forecast(
 
 
 def refuse_if_too_heavy(
-    repo_root: Path, files: Iterable[Path], *,
-    language_model: bool = True, max_files: Optional[int] = None,
+    repo_root: Path, files: Iterable[Path], *, max_files: Optional[int] = None,
 ) -> None:
     """Raise :class:`RunWouldNotFitError` when the run would probably run out
     of memory, unless the user said to run it anyway."""
     from .backend_selection import TRUTHY_VALUES, resolved_backend_set
+    from .supplied_index import supplied_backends
 
     if os.environ.get(FORCE_ENV_VAR, "").strip().lower() in TRUTHY_VALUES:
         return
-    seen = forecast(
-        files, resolved_backend_set(repo_root=repo_root),
-        language_model=language_model, max_files=max_files)
+    launched = set(resolved_backend_set(repo_root=repo_root)) - supplied_backends(repo_root)
+    seen = forecast(files, launched, max_files=max_files)
     if seen is not None and seen.chance >= REFUSE_AT:
         raise RunWouldNotFitError(seen)

@@ -2,6 +2,7 @@
   "__global__": [
     "--backend",
     "--debug",
+    "--force-heavy",
     "--help",
     "--scip-index",
     "--trial-scip-index",

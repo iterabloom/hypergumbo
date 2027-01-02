@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hypergumbo_core import backend_selection, cli, memory_forecast, memory_headroom, sketch_embeddings
+from hypergumbo_core import backend_selection, cli, memory_forecast, memory_headroom, supplied_index
 from hypergumbo_core.analyze.all_analyzers import run_all_analyzers
 from hypergumbo_core.commands.survey import run_survey
 from hypergumbo_core.memory_forecast import (
@@ -21,10 +21,9 @@ from hypergumbo_core.memory_forecast import (
 
 @pytest.fixture(autouse=True)
 def _a_machine_with_300_mb(monkeypatch: pytest.MonkeyPatch) -> None:
-    """300 MB may be used, no language model is installed, nothing is forced."""
+    """300 MB may be used, nothing is forced."""
     monkeypatch.delenv(FORCE_ENV_VAR, raising=False)
     _free(monkeypatch, 812)
-    monkeypatch.setattr(memory_forecast, "_language_model_mb", lambda: 0)
 
 
 def _free(monkeypatch: pytest.MonkeyPatch, mb: "int | None") -> None:
@@ -75,7 +74,7 @@ def test_a_script_that_calls_the_functions_gets_an_error_it_can_catch(
     repo = _repo(tmp_path)
     with pytest.raises(RunWouldNotFitError) as refused:
         run_survey(repo, out_path=tmp_path / "map.json")
-    assert refused.value.forecast.chance > 0.8
+    assert refused.value.forecast.chance > 0.5
     with pytest.raises(RunWouldNotFitError):
         run_all_analyzers(repo)
     monkeypatch.setenv(FORCE_ENV_VAR, "1")
@@ -101,7 +100,7 @@ def test_the_type_checkers_needs_are_added_up_and_named(
     _free(monkeypatch, 2512)
     both = forecast(files, ["scip_typescript", "scip_python", "scip_go"])
     assert both is not None and both.checkers == ("scip_python", "scip_typescript")
-    assert both.estimate_mb == 1000 + 260 * 8 and both.without_checkers_mb == 150 + 70 * 8
+    assert both.estimate_mb == 1000 + 260 * 4 + 170 * 4 and both.without_checkers_mb == 150 + 70 * 8
     monkeypatch.setattr(backend_selection, "resolved_backend_set", lambda **_: ("scip_python", "scip_typescript"))
     with pytest.raises(RunWouldNotFitError, match="most of it for scip-python and scip-typescript") as refused:
         memory_forecast.refuse_if_too_heavy(tmp_path, files)
@@ -133,14 +132,13 @@ def test_the_odds_never_claim_certainty() -> None:
     assert memory_forecast._odds(0.0) == "about a 5% chance"
 
 
-def test_the_language_model_counts_where_it_is_installed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.undo()
-    installed, weights = [None], [False]
-    monkeypatch.setattr(memory_forecast.importlib.util, "find_spec", lambda _name: installed[0])
-    monkeypatch.setattr(sketch_embeddings, "_hf_model_is_cached", lambda _name: weights[0])
-    assert memory_forecast.estimate_mb({"python": 1.0}, 0, language_model=True) == (220, 220)
-    installed[0] = object()  # type: ignore[call-overload]
-    assert memory_forecast.estimate_mb({"python": 1.0}, 0, language_model=True) == (1035, 1035)
-    weights[0] = True
-    assert memory_forecast.estimate_mb({"python": 1.0}, 0, language_model=True) == (1785, 1785)
-    assert memory_forecast.estimate_mb({"python": 1.0}, 0, language_model=False) == (220, 220)
+def test_a_checker_that_reads_a_supplied_index_is_not_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "a.py").write_text(" " * 2_000_000)
+    _free(monkeypatch, 1012)
+    monkeypatch.setattr(backend_selection, "resolved_backend_set", lambda **_: ("scip_python",))
+    with pytest.raises(RunWouldNotFitError):
+        memory_forecast.refuse_if_too_heavy(tmp_path, [tmp_path / "a.py"])
+    monkeypatch.setattr(supplied_index, "supplied_backends", lambda _root: frozenset({"scip_python"}))
+    memory_forecast.refuse_if_too_heavy(tmp_path, [tmp_path / "a.py"])
