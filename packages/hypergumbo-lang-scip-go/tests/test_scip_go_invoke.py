@@ -10,14 +10,16 @@ from typing import Any, List, Optional
 
 import pytest
 
+from hypergumbo_core.backend_runner import (
+    IndexerFailed,
+    IndexerMissing,
+    IndexerRefused,
+    IndexerWroteNothing,
+)
 from hypergumbo_core.memory_headroom import MemoryPressureError
 from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_lang_scip_go.invoke import (
     GO_SETTINGS,
-    ScipGoInvocationFailed,
-    ScipGoNoOutput,
-    ScipGoNotInstalled,
-    ScipGoRefused,
     build_cache_directory,
     go_environment,
     index_modules,
@@ -93,7 +95,7 @@ class TestTheReasonScipGoStates:
 
 class TestTheRun:
     def test_missing_binary_raises_not_installed(self, tmp_path: Path) -> None:
-        with pytest.raises(ScipGoNotInstalled, match=r"'scip-go' is not on PATH$"):
+        with pytest.raises(IndexerMissing, match=r"'scip-go' is not on PATH$"):
             run_scip_go_index(tmp_path, tmp_path, cwd=tmp_path, which=lambda n, **_: None)
 
     def test_missing_go_raises_not_installed_and_nothing_runs(self, tmp_path: Path) -> None:
@@ -102,7 +104,7 @@ class TestTheRun:
         def which(name: str, **_: Any) -> Optional[str]:
             return None if name == "go" else f"/fake/bin/{name}"
 
-        with pytest.raises(ScipGoNotInstalled, match=r"'go' is not on PATH"):
+        with pytest.raises(IndexerMissing, match=r"'go' is not on PATH"):
             run_scip_go_index(tmp_path, tmp_path, cwd=tmp_path, which=which,
                               runner=lambda argv, **kw: ran.append(argv))
         assert ran == []
@@ -157,7 +159,7 @@ class TestTheRun:
         def which(name: str, **_: Any) -> Optional[str]:
             return str(outside / name) if name == tool else f"/fake/bin/{name}"
 
-        with pytest.raises(ScipGoRefused, match="inside the analysed repository"):
+        with pytest.raises(IndexerRefused, match="inside the analysed repository"):
             run_scip_go_index(repo, repo, cwd=tmp_path, which=which,
                               runner=lambda argv, **kw: ran.append(argv))
         assert ran == []
@@ -166,21 +168,21 @@ class TestTheRun:
         def runner(argv: List[str], **kw: Any) -> _Completed:
             raise FileNotFoundError(2, "No such file or directory", argv[0])
 
-        with pytest.raises(ScipGoNotInstalled, match="could not launch"):
+        with pytest.raises(IndexerMissing, match="could not launch"):
             run_scip_go_index(tmp_path, tmp_path, cwd=tmp_path, which=_found, runner=runner)
 
     def test_a_failure_scip_go_explains_carries_its_line_and_no_stack(self, tmp_path: Path) -> None:
         stderr = b"error: err: exit status 1: stderr: go: go.mod requires go >= 1.99\n"
-        with pytest.raises(ScipGoInvocationFailed, match=r"exited 1 on .*: error: err: exit status 1") as info:
+        with pytest.raises(IndexerFailed, match=r"exited 1 on .*: error: err: exit status 1") as info:
             run_scip_go_index(tmp_path, tmp_path, cwd=tmp_path, which=_found,
                               runner=lambda argv, **kw: _Completed(returncode=1, stderr=stderr))
-        assert info.value.returncode == 1 and info.value.stderr == b""
+        assert info.value.returncode == 1 and info.value.printed == b""
 
     def test_a_failure_it_does_not_explain_carries_what_it_printed(self, tmp_path: Path) -> None:
-        with pytest.raises(ScipGoInvocationFailed, match=r"exited 3 on [^:]*$") as info:
+        with pytest.raises(IndexerFailed, match=r"exited 3 on [^:]*$") as info:
             run_scip_go_index(tmp_path, tmp_path, cwd=tmp_path, which=_found,
                               runner=lambda argv, **kw: _Completed(returncode=3, stderr=b"killed"))
-        assert info.value.stderr == b"killed"
+        assert info.value.printed == b"killed"
 
     def test_out_of_memory_stops_the_run(self, tmp_path: Path) -> None:
         said = b"fatal error: runtime: out of memory"
@@ -192,20 +194,20 @@ class TestTheRun:
         def runner(argv: List[str], **kw: Any) -> _Completed:
             raise subprocess.TimeoutExpired(argv, 5.0, stderr=b"slow")
 
-        with pytest.raises(ScipGoInvocationFailed, match="timed out after 5s") as info:
+        with pytest.raises(IndexerFailed, match="timed out after 5s") as info:
             run_scip_go_index(tmp_path, tmp_path, cwd=tmp_path, which=_found, runner=runner, timeout_sec=5.0)
-        assert info.value.stderr == b"slow" and info.value.returncode is None
+        assert info.value.printed == b"slow" and info.value.returncode is None
 
     def test_a_timeout_with_no_captured_stderr(self, tmp_path: Path) -> None:
         def runner(argv: List[str], **kw: Any) -> _Completed:
             raise subprocess.TimeoutExpired(argv, 5.0)
 
-        with pytest.raises(ScipGoInvocationFailed) as info:
+        with pytest.raises(IndexerFailed) as info:
             run_scip_go_index(tmp_path, tmp_path, cwd=tmp_path, which=_found, runner=runner)
-        assert info.value.stderr == b""
+        assert info.value.printed == b""
 
     def test_exit_zero_without_an_index_is_no_output(self, tmp_path: Path) -> None:
-        with pytest.raises(ScipGoNoOutput, match="wrote no"):
+        with pytest.raises(IndexerWroteNothing, match="wrote no"):
             run_scip_go_index(tmp_path, tmp_path, cwd=tmp_path, which=_found,
                               runner=lambda argv, **kw: _Completed())
 
@@ -260,9 +262,9 @@ class TestOneModuleOneRun:
     def test_a_module_that_fails_loses_only_itself_and_is_reported_once(self, tmp_path: Path) -> None:
         def invoke(repo_root: Path, module_root: Path, *, cwd: Path, output_name: str) -> bytes:
             if module_root.name in {"a", "b"}:
-                raise ScipGoInvocationFailed(f"scip-go index exited 1 on {module_root}: error: no", b"", returncode=1)
+                raise IndexerFailed(f"scip-go index exited 1 on {module_root}: error: no", b"", returncode=1)
             if module_root.name == "c":
-                raise ScipGoNoOutput("wrote nothing", b"tail of what it printed")
+                raise IndexerWroteNothing("wrote nothing", b"tail of what it printed")
             return _index_bytes("ok.go")
 
         logged: List[str] = []
@@ -275,7 +277,7 @@ class TestOneModuleOneRun:
 
     def test_more_than_five_failures_are_counted_not_listed(self, tmp_path: Path) -> None:
         def invoke(repo_root: Path, module_root: Path, *, cwd: Path, output_name: str) -> bytes:
-            raise ScipGoNoOutput("wrote nothing", b"said this")
+            raise IndexerWroteNothing("wrote nothing", b"said this")
 
         logged: List[str] = []
         relatives = [f"m{n}" for n in range(7)]
@@ -285,7 +287,7 @@ class TestOneModuleOneRun:
 
     def test_the_root_module_is_named_by_a_dot(self, tmp_path: Path) -> None:
         def invoke(repo_root: Path, module_root: Path, *, cwd: Path, output_name: str) -> bytes:
-            raise ScipGoNoOutput("wrote nothing", b"")
+            raise IndexerWroteNothing("wrote nothing", b"")
 
         logged: List[str] = []
         index_modules(tmp_path, self._modules(tmp_path, ""), cwd=tmp_path, log=logged.append, invoke=invoke)
@@ -317,9 +319,9 @@ class TestOneModuleOneRun:
 
     def test_a_missing_binary_is_not_swallowed(self, tmp_path: Path) -> None:
         def invoke(repo_root: Path, module_root: Path, *, cwd: Path, output_name: str) -> bytes:
-            raise ScipGoNotInstalled("gone")
+            raise IndexerMissing("gone")
 
-        with pytest.raises(ScipGoNotInstalled):
+        with pytest.raises(IndexerMissing):
             index_modules(tmp_path, self._modules(tmp_path, ""), cwd=tmp_path, log=lambda m: None, invoke=invoke)
 
     def test_the_default_invoker_is_the_real_one(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

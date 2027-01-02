@@ -11,14 +11,16 @@ from typing import Any, List, Optional
 
 import pytest
 
+from hypergumbo_core.backend_runner import (
+    IndexerFailed,
+    IndexerMissing,
+    IndexerRefused,
+    IndexerWroteNothing,
+)
 from hypergumbo_core.memory_headroom import MemoryPressureError
 from hypergumbo_lang_scip_typescript.invoke import (
     REST_COMPILER_OPTIONS,
-    ScipTypescriptInvocationFailed,
-    ScipTypescriptNoFiles,
-    ScipTypescriptNoOutput,
-    ScipTypescriptNotInstalled,
-    ScipTypescriptRefused,
+    NoFilesInProjects,
     index_projects,
     repository_projects,
     run_scip_typescript_index,
@@ -100,7 +102,7 @@ class TestTheRestProject:
 
 class TestTheRun:
     def test_missing_binary_raises_not_installed(self, tmp_path: Path) -> None:
-        with pytest.raises(ScipTypescriptNotInstalled, match=r"'scip-typescript' is not on PATH$"):
+        with pytest.raises(IndexerMissing, match=r"'scip-typescript' is not on PATH$"):
             run_scip_typescript_index(tmp_path, [tmp_path], cwd=tmp_path, which=lambda n, **_: None)
 
     def test_a_successful_run_returns_the_index_and_the_argv_is_pinned(self, tmp_path: Path) -> None:
@@ -190,7 +192,7 @@ class TestTheRun:
         def which(name: str, **_: Any) -> Optional[str]:
             return str(outside / name) if name == tool else f"/fake/bin/{name}"
 
-        with pytest.raises(ScipTypescriptRefused, match="inside the analysed repository"):
+        with pytest.raises(IndexerRefused, match="inside the analysed repository"):
             run_scip_typescript_index(repo, [repo], cwd=tmp_path, which=which,
                                       runner=lambda argv, **kw: ran.append(argv))
         assert ran == []
@@ -199,20 +201,20 @@ class TestTheRun:
         def runner(argv: List[str], **kw: Any) -> _Completed:
             raise FileNotFoundError(2, "No such file or directory", argv[0])
 
-        with pytest.raises(ScipTypescriptNotInstalled, match="could not launch"):
+        with pytest.raises(IndexerMissing, match="could not launch"):
             run_scip_typescript_index(tmp_path, [tmp_path], cwd=tmp_path, which=_found,
                                       runner=runner)
 
     def test_non_zero_exit_carries_stderr_and_code(self, tmp_path: Path) -> None:
-        with pytest.raises(ScipTypescriptInvocationFailed) as excinfo:
+        with pytest.raises(IndexerFailed) as excinfo:
             run_scip_typescript_index(
                 tmp_path, [tmp_path], cwd=tmp_path, which=_found,
                 runner=lambda argv, **kw: _Completed(returncode=3, stderr=b"boom"))
-        assert excinfo.value.returncode == 3 and excinfo.value.stderr == b"boom"
+        assert excinfo.value.returncode == 3 and excinfo.value.printed == b"boom"
 
     def test_no_files_is_its_own_answer(self, tmp_path: Path) -> None:
         said = b"error: no files got indexed. To fix this problem, ..."
-        with pytest.raises(ScipTypescriptNoFiles):
+        with pytest.raises(NoFilesInProjects):
             run_scip_typescript_index(
                 tmp_path, [tmp_path], cwd=tmp_path, which=_found,
                 runner=lambda argv, **kw: _Completed(returncode=1, stdout=said))
@@ -222,7 +224,7 @@ class TestTheRun:
         then prints the no-files line too."""
         said = b"error: no files got indexed. To fix this problem, ..."
         trace = b"main.js:166\n        throw new Error(x);\n        ^\n\nError: bad\n    at loadConfigFile (main.js:166:15)\n"
-        with pytest.raises(ScipTypescriptInvocationFailed):
+        with pytest.raises(IndexerFailed):
             run_scip_typescript_index(
                 tmp_path, [tmp_path], cwd=tmp_path, which=_found,
                 runner=lambda argv, **kw: _Completed(returncode=1, stdout=said, stderr=trace))
@@ -231,21 +233,21 @@ class TestTheRun:
         def runner(argv: List[str], **kw: Any) -> _Completed:
             raise subprocess.TimeoutExpired(argv, 1.0, stderr=b"slow")
 
-        with pytest.raises(ScipTypescriptInvocationFailed, match="timed out") as excinfo:
+        with pytest.raises(IndexerFailed, match="timed out") as excinfo:
             run_scip_typescript_index(tmp_path, [tmp_path], cwd=tmp_path, which=_found,
                                       runner=runner, timeout_sec=1.0)
-        assert excinfo.value.returncode is None and excinfo.value.stderr == b"slow"
+        assert excinfo.value.returncode is None and excinfo.value.printed == b"slow"
 
     def test_a_timeout_with_no_captured_stderr(self, tmp_path: Path) -> None:
         def runner(argv: List[str], **kw: Any) -> _Completed:
             raise subprocess.TimeoutExpired(argv, 1.0)
 
-        with pytest.raises(ScipTypescriptInvocationFailed) as excinfo:
+        with pytest.raises(IndexerFailed) as excinfo:
             run_scip_typescript_index(tmp_path, [tmp_path], cwd=tmp_path, which=_found, runner=runner)
-        assert excinfo.value.stderr == b""
+        assert excinfo.value.printed == b""
 
     def test_exit_zero_without_an_index_is_no_output(self, tmp_path: Path) -> None:
-        with pytest.raises(ScipTypescriptNoOutput, match="wrote no"):
+        with pytest.raises(IndexerWroteNothing, match="wrote no"):
             run_scip_typescript_index(tmp_path, [tmp_path], cwd=tmp_path, which=_found,
                                       runner=lambda argv, **kw: _Completed())
 
@@ -254,7 +256,7 @@ class TestTheRun:
         with pytest.raises(MemoryPressureError, match="NODE_OPTIONS=--max-old-space-size"):
             run_scip_typescript_index(tmp_path, [tmp_path], cwd=tmp_path, which=_found,
                                       runner=lambda argv, **kw: _Completed(returncode=134, stderr=oom))
-        with pytest.raises(ScipTypescriptInvocationFailed) as other:
+        with pytest.raises(IndexerFailed) as other:
             run_scip_typescript_index(tmp_path, [tmp_path], cwd=tmp_path, which=_found,
                                       runner=lambda argv, **kw: _Completed(returncode=1, stderr=b"boom"))
         assert "NODE_OPTIONS" not in str(other.value)
@@ -284,9 +286,9 @@ class TestOneBadConfigDoesNotLoseTheRest:
             names = [p.name for p in projects]
             calls.append(names)
             if any(name in bad for name in names):
-                raise ScipTypescriptInvocationFailed("exited 1", b"trace", returncode=1)
+                raise IndexerFailed("exited 1", b"trace", returncode=1)
             if names == ["empty"]:
-                raise ScipTypescriptNoFiles("nothing")
+                raise NoFilesInProjects("nothing")
             return ("<" + ",".join(names) + ">").encode()
         return invoke
 
@@ -323,7 +325,7 @@ class TestOneBadConfigDoesNotLoseTheRest:
         def invoke(repo_root: Path, projects, *, cwd: Path, output_name: str = "index.scip") -> bytes:
             names.append(output_name)
             if len(projects) > 1:
-                raise ScipTypescriptNoOutput("none", b"")
+                raise IndexerWroteNothing("none", b"")
             return b"x"
 
         index_projects(tmp_path, [tmp_path / "a", tmp_path / "b"], cwd=tmp_path,
@@ -347,9 +349,9 @@ class TestOneBadConfigDoesNotLoseTheRest:
 
     def test_a_missing_binary_is_not_swallowed(self, tmp_path: Path) -> None:
         def invoke(repo_root: Path, projects, *, cwd: Path, output_name: str = "index.scip") -> bytes:
-            raise ScipTypescriptNotInstalled("not on PATH")
+            raise IndexerMissing("not on PATH")
 
-        with pytest.raises(ScipTypescriptNotInstalled):
+        with pytest.raises(IndexerMissing):
             index_projects(tmp_path, [tmp_path / "a", tmp_path / "b"], cwd=tmp_path,
                            log=lambda m: None, invoke=invoke)
 

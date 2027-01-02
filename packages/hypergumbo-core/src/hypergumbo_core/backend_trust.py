@@ -51,8 +51,8 @@ and what executes there is spread over the tree: every Gradle script and
 ``pom.xml`` of a multi-project build, ``buildSrc``, the included builds, the
 version catalogs, ``gradle.properties``, the wrappers and ``.mvn``. A change
 to any of them, anywhere in the tree, revokes; none is advisory
-(:func:`jvm_build_files` walks the tree, ``_SCIP_JAVA_REVOKING_BUILD_FILES``
-says why ``pom.xml`` is among them). What stays unwatched there: an
+(:func:`jvm_build_files` walks the tree). ``pom.xml`` is among them although
+every dependency bump changes it: it names the plugins that run. What stays unwatched there: an
 included build OUTSIDE the repository (``includeBuild("../x")``), one named
 through a variable rather than a string literal, the build tool's own
 caches (``~/.m2``, ``~/.gradle``: an init script in ``~/.gradle/init.d``
@@ -70,61 +70,25 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
 from .safety_zones import user_state_write
+from .type_backends import RunsCode, backends_by_name
 from .user_config import backends_executing_analysed_code
 
-#: Files whose change REVOKES a grant (ADR-0045 OQ1). ``build.rs`` is the
-#: file that actually EXECUTES during
-#: indexing and it changes rarely, so a prompt about it carries information.
-#: ``Cargo.toml`` is deliberately NOT here — it churns with routine dependency
-#: bumps, and re-prompting on that is how a person learns to click through the
-#: prompt that matters (the reasoning this project already wrote down in
-#: ``TestRustAnalyzerDisclosureRespectsTheGate``).
-#:
-#: HONEST LIMIT: only TOP-LEVEL manifests are hashed, so no form of this
-#: protects against a *dependency's* build script.
-#: It catches tampering with this project's own build script, and nothing else.
-_REVOKING_MANIFESTS = ("build.rs",)
 
-#: Hashed and reported, but never revoking — a changed ``Cargo.toml`` is worth
-#: seeing on ``--show`` and is not worth interrupting a run for.
-_ADVISORY_MANIFESTS = ("Cargo.toml",)
-
-#: The scip-java backend runs the project's Maven or Gradle build. What
-#: EXECUTES there is spread over the whole tree: every Gradle script of a
-#: multi-project build, ``buildSrc`` and the included builds
-#: (``build-logic``) are programs; every ``pom.xml`` of a multi-module build
-#: names plugins that run (an ``exec`` plugin bound to the compile phase runs
-#: any command); version catalogs and ``gradle.properties`` choose what is
-#: downloaded and how the JVM starts; the wrappers choose which build tool
-#: is downloaded and run; ``.mvn`` loads extensions into Maven and sets its
-#: JVM. So a change to ANY such file, anywhere in the tree, revokes
-#: (:func:`jvm_build_files` says how the tree is walked). ``pom.xml`` revokes
-#: although it changes with every dependency bump: it is the file that says
-#: what runs, and with the plugin list inside it there is no quieter file to
-#: watch instead. Each entry is matched anywhere in the tree, not only at the
-#: top. The tuple is what a person reads on ``--show``: it is never handed to
-#: ``find_files`` (:func:`jvm_build_files` does the matching), and its last
-#: entry is prose.
-_SCIP_JAVA_REVOKING_BUILD_FILES = (
-    "pom.xml", "*.gradle", "*.gradle.kts", "gradle.properties", "gradle/*.versions.toml",
-    "gradle/wrapper/*", "gradlew", "gradlew.bat", "mvnw", "mvnw.cmd", ".mvn/**",
-    "buildSrc/**", "build-logic/**", "includeBuild(...) directories",
-)
-
-#: Per backend: (revoking files, advisory files). A backend not listed here
-#: has the Rust pair, the store's original and only one before scip-java.
-_MANIFESTS_BY_BACKEND: Dict[str, "tuple[tuple[str, ...], tuple[str, ...]]"] = {
-    "scip_java": (_SCIP_JAVA_REVOKING_BUILD_FILES, ()),
-}
+def _runs_code(backend: str) -> Optional[RunsCode]:
+    """What ``backend`` would run, or None: it runs nothing, or is no backend."""
+    one = backends_by_name().get(backend)
+    return one.runs_code if one is not None else None
 
 
 def manifests_of(backend: str) -> "tuple[tuple[str, ...], tuple[str, ...]]":
     """``(revoking, advisory)`` for ``backend``'s grant, as a person reads them.
 
-    For Rust these are the top-level files hashed; for scip-java the
-    patterns :func:`jvm_build_files` matches anywhere in the tree.
+    They are its description's (``TypeBackend.runs_code``). For scip-java the
+    revoking ones are patterns :func:`jvm_build_files` matches anywhere in the
+    tree; for the others they are the top-level files hashed.
     """
-    return _MANIFESTS_BY_BACKEND.get(backend, (_REVOKING_MANIFESTS, _ADVISORY_MANIFESTS))
+    runs_code = _runs_code(backend)
+    return (runs_code.revoking, runs_code.advisory) if runs_code is not None else ((), ())
 
 
 #: A JVM build file wherever it sits.
@@ -204,7 +168,7 @@ def jvm_build_files(repo_root: Path) -> "list[str]":
     return sorted(chosen)
 
 
-def _jvm_build_digest(repo_root: Path) -> str:
+def jvm_build_digest(repo_root: Path) -> str:
     """Digest of every JVM build file's relative path and content, in sorted order.
 
     Never empty, unlike :func:`_digest_of`: a tree with no build file has a
@@ -224,9 +188,10 @@ def _jvm_build_digest(repo_root: Path) -> str:
 
 
 def _build_digest(repo_root: Path, backend: str) -> str:
-    """The revoking digest for ``backend``: the JVM tree walk, or the Rust top-level files."""
-    if backend == "scip_java":
-        return _jvm_build_digest(repo_root)
+    """The revoking digest for ``backend``: its description's own, or its top-level files."""
+    runs_code = _runs_code(backend)
+    if runs_code is not None and runs_code.digest is not None:
+        return runs_code.digest(repo_root)
     return _digest_of(repo_root, manifests_of(backend)[0])
 
 _STORE_DIRNAME = "trust.d"

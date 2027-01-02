@@ -27,8 +27,8 @@ then runs from the filesystem root with that ``PATH``
 backend's probe shares), through the ``repo_inspection`` zone's probe wrapper.
 It reads nothing and indexes nothing. ``go`` is looked up and not started.
 
-:func:`is_scip_go_integration_installed` is the other half: the Python wrapper
-package imports, so ``--backend scip-go`` cannot silently do nothing.
+The other half, whether the hypergumbo package is installed, is asked for
+every backend alike (:mod:`.backend_presence`).
 
 ONE PROBE PER PROCESS. On by default, the backend is asked about twice in
 every run (the resolved backend set the results cache keys on, then the gate).
@@ -45,7 +45,6 @@ whose hashes are in ``backend_locks/scip-go-0.2.10.sum``.
 """
 from __future__ import annotations
 
-import importlib.util
 import os
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple
@@ -61,8 +60,6 @@ SCIP_GO_BINARY = "scip-go"
 SCIP_GO_MODULE = "github.com/scip-code/scip-go"
 #: The release ``install-backend`` builds (the module version is ``v`` + this).
 SCIP_GO_PINNED_VERSION = "0.2.10"
-#: The Python integration package's import name.
-SCIP_GO_INTEGRATION_MODULE = "hypergumbo_lang_scip_go"
 
 
 def scip_go_unavailable_reason(
@@ -111,11 +108,3 @@ def is_scip_go_available(
     return scip_go_unavailable_reason(
         repo_root=repo_root, environ=environ, which=which, runner=runner,
     ) is None
-
-
-def is_scip_go_integration_installed(
-    *, find_spec: Optional[Callable[[str], Any]] = None,
-) -> bool:
-    """True when ``hypergumbo_lang_scip_go`` is importable (no import performed)."""
-    lookup = find_spec if find_spec is not None else importlib.util.find_spec
-    return lookup(SCIP_GO_INTEGRATION_MODULE) is not None

@@ -193,7 +193,7 @@ class TestAChangedBuildScriptRevokes:
         never approved. So it is asserted through the RESOLVER, which is what
         the backend gate actually calls.
         """
-        from hypergumbo_core.backend_selection import resolve_rust_analyzer_optin
+        from hypergumbo_core.backend_selection import backend_decision
 
         state = tmp_path / "state"
         repo = tmp_path / "repo"
@@ -201,12 +201,10 @@ class TestAChangedBuildScriptRevokes:
         (repo / "build.rs").write_text("fn main(){}\n")
         environ = {"XDG_STATE_HOME": str(state)}
         record_decision(repo, "rust_analyzer", True, environ=environ)
-        assert resolve_rust_analyzer_optin(
-            environ=environ, repo_root=repo,
+        assert backend_decision("rust_analyzer", environ=environ, repo_root=repo,
         ) is True
         (repo / "build.rs").write_text("fn main(){ other(); }\n")
-        assert resolve_rust_analyzer_optin(
-            environ=environ, repo_root=repo,
+        assert backend_decision("rust_analyzer", environ=environ, repo_root=repo,
         ) is False
 
     def test_a_repo_with_no_build_script_has_no_digest_and_never_revokes(
@@ -363,7 +361,7 @@ class TestTheGrantIsTheLowestTier:
     def test_a_grant_enables_when_flag_and_env_are_silent(
         self, tmp_path: Path,
     ) -> None:
-        from hypergumbo_core.backend_selection import resolve_rust_analyzer_optin
+        from hypergumbo_core.backend_selection import backend_decision
 
         state = tmp_path / "state"
         repo = tmp_path / "repo"
@@ -371,41 +369,35 @@ class TestTheGrantIsTheLowestTier:
         record_decision(
             repo, "rust_analyzer", True, environ={"XDG_STATE_HOME": str(state)},
         )
-        assert resolve_rust_analyzer_optin(
-            environ={"XDG_STATE_HOME": str(state)}, repo_root=repo,
+        assert backend_decision("rust_analyzer", environ={"XDG_STATE_HOME": str(state)}, repo_root=repo,
         ) is True
 
     def test_the_environment_outranks_a_grant(self, tmp_path: Path) -> None:
-        from hypergumbo_core.backend_selection import (
-            RUST_ANALYZER_ENV_VAR,
-            resolve_rust_analyzer_optin,
-        )
+        from hypergumbo_core.backend_selection import backend_decision
 
         state = tmp_path / "state"
         repo = tmp_path / "repo"
         repo.mkdir()
-        environ = {"XDG_STATE_HOME": str(state), RUST_ANALYZER_ENV_VAR: "0"}
+        environ = {"XDG_STATE_HOME": str(state), "HYPERGUMBO_RUST_ANALYZER": "0"}
         record_decision(repo, "rust_analyzer", True, environ=environ)
-        assert resolve_rust_analyzer_optin(
-            environ=environ, repo_root=repo,
+        assert backend_decision("rust_analyzer", environ=environ, repo_root=repo,
         ) is False
 
     def test_the_flag_outranks_a_grant(self, tmp_path: Path) -> None:
-        from hypergumbo_core.backend_selection import resolve_rust_analyzer_optin
+        from hypergumbo_core.backend_selection import backend_decision
 
         state = tmp_path / "state"
         repo = tmp_path / "repo"
         repo.mkdir()
         environ = {"XDG_STATE_HOME": str(state)}
         record_decision(repo, "rust_analyzer", True, environ=environ)
-        assert resolve_rust_analyzer_optin(
-            flag_choice="tree-sitter", environ=environ, repo_root=repo,
+        assert backend_decision("rust_analyzer", flag_choice="tree-sitter", environ=environ, repo_root=repo,
         ) is False
 
     def test_no_repo_root_skips_the_tier_rather_than_guessing(self) -> None:
-        from hypergumbo_core.backend_selection import resolve_rust_analyzer_optin
+        from hypergumbo_core.backend_selection import backend_decision
 
-        assert resolve_rust_analyzer_optin(environ={}) is None
+        assert backend_decision("rust_analyzer", environ={}) is None
 
 
 class TestTheStoreGatesOnTheDeclaredBit:

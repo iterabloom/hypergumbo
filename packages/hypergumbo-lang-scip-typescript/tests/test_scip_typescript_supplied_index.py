@@ -2,7 +2,6 @@
 """``--scip-index`` with scip-typescript's index: the survey is the one the backend makes itself.
 """
 # covers: packages/hypergumbo-lang-scip-typescript/src/hypergumbo_lang_scip_typescript/analyzer.py
-# covers: packages/hypergumbo-lang-scip-typescript/src/hypergumbo_lang_scip_typescript/gate.py
 from __future__ import annotations
 
 from pathlib import Path

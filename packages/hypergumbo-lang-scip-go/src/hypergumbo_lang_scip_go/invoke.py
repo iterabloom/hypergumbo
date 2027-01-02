@@ -48,7 +48,7 @@ there it finds no repository. The binary and ``go`` are found over the
 ``PATH`` entries that are absolute and outside the repository, then in
 ``install-backend``'s own ``bin`` (:mod:`hypergumbo_core.tool_path`); the
 child gets that ``PATH`` too. One that resolves inside the repository is
-refused (:class:`ScipGoRefused`). The index is written to the scratch
+refused (:class:`~.backend_runner.IndexerRefused`). The index is written to the scratch
 directory; nothing is written into the repository.
 
 ONE MODULE, ONE RUN (:func:`index_modules`). A module that cannot be loaded
@@ -67,16 +67,21 @@ shell out.
 from __future__ import annotations
 
 import os
-import subprocess  # nosec B404 - required for the scip-go invocation
 import time
 from pathlib import Path
 from typing import Any, Callable, List, Mapping, Optional, Sequence
 
-from hypergumbo_core.memory_headroom import stop_if_indexer_ran_out
+from hypergumbo_core.backend_runner import (
+    IndexerFailed,
+    IndexerWroteNothing,
+    find_program,
+    start_indexer,
+    written_index,
+)
 from hypergumbo_core.safety_zones import backend_index_scip_go, cache_mkdir, user_cache_root
 from hypergumbo_core.scip_go_install import SCIP_GO_BINARY
 from hypergumbo_core.tool_output import with_output_tail
-from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
+from hypergumbo_core.tool_path import Which, outside_environment
 
 from hypergumbo_lang_scip_go.modules import TREE_VERSION, ModuleDir, place_module
 
@@ -97,35 +102,6 @@ GO_SETTINGS = {
     "GOFLAGS": "-buildvcs=false",
     "GOWORK": "off",
 }
-
-
-class ScipGoError(Exception):
-    """Base class for :func:`run_scip_go_index` failures."""
-
-
-class ScipGoNotInstalled(ScipGoError):
-    """The ``scip-go`` binary, or the ``go`` it needs, is not resolvable."""
-
-
-class ScipGoRefused(ScipGoNotInstalled):
-    """The binary, or ``go``, resolves inside the analysed repository."""
-
-
-class ScipGoInvocationFailed(ScipGoError):
-    """The binary ran but exited non-zero or timed out; carries stderr and the exit code."""
-
-    def __init__(self, message: str, stderr: bytes, *, returncode: Optional[int] = None) -> None:
-        super().__init__(message)
-        self.stderr = stderr
-        self.returncode = returncode
-
-
-class ScipGoNoOutput(ScipGoError):
-    """The invocation exited 0 but wrote no index."""
-
-    def __init__(self, message: str, stderr: bytes) -> None:
-        super().__init__(message)
-        self.stderr = stderr
 
 
 def stated_reason(stderr: bytes) -> str:
@@ -180,18 +156,8 @@ def run_scip_go_index(
     the index is written there. The timeout defaults to 15 minutes.
     """
     env = os.environ if environ is None else environ
-    resolved, refused = resolve_outside(scip_go_bin, repo_root, env, which=which)
-    if refused is not None:
-        raise ScipGoRefused(refused)
-    if resolved is None:
-        # The install steps live in the analyzer's warning, not here: this
-        # message becomes the pass's skip_reason in the emitted map.
-        raise ScipGoNotInstalled(f"'{scip_go_bin}' is not on PATH")
-    go, go_refused = resolve_outside("go", repo_root, env, which=which)
-    if go_refused is not None:
-        raise ScipGoRefused(go_refused)
-    if go is None:
-        raise ScipGoNotInstalled("'go' is not on PATH, and scip-go loads packages through it")
+    resolved = find_program(scip_go_bin, repo_root, env, which=which)
+    find_program("go", repo_root, env, which=which, needed_because=", and scip-go loads packages through it")
     output = cwd / output_name
     argv = [
         resolved, "index",
@@ -200,35 +166,20 @@ def run_scip_go_index(
         "--output", str(output),
         "./...",
     ]
-    # The default launcher is the declared ``analyser_backend`` zone wrapper,
-    # so the self-proof sees the launch; ``runner`` stays the test seam.
-    run = runner if runner is not None else backend_index_scip_go
+    completed = start_indexer(
+        runner if runner is not None else backend_index_scip_go, argv,
+        what="scip-go index", where=module_root, timeout_sec=timeout_sec,
+        cwd=str(cwd), capture_output=True,
+        env=go_environment(outside_environment(repo_root, env), build_cache_directory(cwd)),
+    )
+    said = stated_reason(completed.stderr or b"") if completed.returncode != 0 else ""
     try:
-        completed = run(  # nosec B603 - argv is built here from a resolved binary
-            argv, cwd=str(cwd), capture_output=True, timeout=timeout_sec, check=False,
-            env=go_environment(outside_environment(repo_root, env), build_cache_directory(cwd)),
-        )
-    except subprocess.TimeoutExpired as exc:
-        stderr = exc.stderr if isinstance(exc.stderr, bytes) else b""
-        raise ScipGoInvocationFailed(
-            f"scip-go index timed out after {timeout_sec:.0f}s on {module_root}", stderr,
-        ) from exc
-    except OSError as exc:
-        # Gone since the probe, or not executable: the backend is skipped
-        # with this reason, not a traceback.
-        raise ScipGoNotInstalled(f"could not launch '{resolved}': {exc}") from exc
-    stderr = completed.stderr or b""
-    if completed.returncode != 0:
-        stop_if_indexer_ran_out("scip-go", completed.returncode, stderr)
-        said = stated_reason(stderr)
-        raise ScipGoInvocationFailed(
-            f"scip-go index exited {completed.returncode} on {module_root}"
-            + (f": {said}" if said else ""),
-            b"" if said else stderr, returncode=completed.returncode,
-        )
-    if not output.is_file():
-        raise ScipGoNoOutput(f"scip-go index exited 0 but wrote no {output}", stderr)
-    return output.read_bytes()
+        return written_index(
+            completed, output, what="scip-go index", where=module_root, hint=f": {said}" if said else "")
+    except IndexerFailed as exc:
+        if said:
+            exc.printed = b""  # the end of the output is the bottom of a stack trace
+        raise
 
 
 def _listed(names: Sequence[str]) -> str:
@@ -267,10 +218,10 @@ def index_modules(
             continue
         try:
             raw = do_invoke(repo_root, module.directory, cwd=cwd, output_name=f"index-{number}.scip")
-        except (ScipGoInvocationFailed, ScipGoNoOutput) as exc:
+        except (IndexerFailed, IndexerWroteNothing) as exc:
             failed.append(module.relative or ".")
             if not first_reason:
-                first_reason = with_output_tail(str(exc), exc.stderr)
+                first_reason = with_output_tail(str(exc), exc.printed)
             continue
         parts.append(place_module(raw, module.relative, tree_modules))
     if failed:

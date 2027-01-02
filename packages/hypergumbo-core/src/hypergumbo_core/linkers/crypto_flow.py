@@ -77,6 +77,7 @@ from .registry import (
     register_linker,
 )
 from ..pass_silence import silence_reason_for_candidates
+from ..type_backends import producers_of
 
 if TYPE_CHECKING:
     pass
@@ -456,9 +457,8 @@ def link_crypto_flow(
     # CNF (WI-zujan): the linker has no glob of its own -- every file it scans
     # is the path of a ``ctx.symbols`` entry in ``_CRYPTO_LANGUAGES``, so the
     # passes emitting those languages are a structural requirement: without
-    # them the file list is empty. javascript covers typescript; javascript and
-    # rust have two producers each. The ten-language clause this replaced described the world.
-    depends_on=[["javascript", "rust", "rust_analyzer", "scip_typescript"]],
+    # them the file list is empty. javascript covers typescript.
+    depends_on=[sorted([*producers_of("javascript"), *producers_of("rust")])],
 )
 def crypto_flow_linker(ctx: LinkerContext) -> LinkerResult:
     """Run the crypto-flow linker."""

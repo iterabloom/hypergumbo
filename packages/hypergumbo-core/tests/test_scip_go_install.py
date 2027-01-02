@@ -19,11 +19,9 @@ import pytest
 
 from hypergumbo_core.scip_go_install import (
     SCIP_GO_BINARY,
-    SCIP_GO_INTEGRATION_MODULE,
     SCIP_GO_MODULE,
     SCIP_GO_PINNED_VERSION,
     is_scip_go_available,
-    is_scip_go_integration_installed,
     scip_go_unavailable_reason,
 )
 
@@ -44,7 +42,6 @@ class TestTheBinaryProbe:
         assert SCIP_GO_BINARY == "scip-go"
         assert SCIP_GO_MODULE == "github.com/scip-code/scip-go"
         assert SCIP_GO_PINNED_VERSION == "0.2.10"
-        assert SCIP_GO_INTEGRATION_MODULE == "hypergumbo_lang_scip_go"
 
     def test_missing_binary_is_unavailable_without_running_anything(self) -> None:
         calls: list[list[str]] = []
@@ -138,13 +135,6 @@ class TestTheProbeRunsNothingOfTheRepository:
         ) == "'/fake/bin/scip-go --version' exited 3"
         assert scip_go_unavailable_reason(
             environ=environ, which=_found, runner=lambda argv, **kw: _Completed()) is None
-
-
-def test_the_integration_probe_asks_importlib_for_the_package() -> None:
-    asked: list[str] = []
-    assert is_scip_go_integration_installed(find_spec=lambda name: asked.append(name) or object()) is True
-    assert is_scip_go_integration_installed(find_spec=lambda name: None) is False
-    assert asked == ["hypergumbo_lang_scip_go"]
 
 
 class TestOneProbePerProcess:

@@ -72,6 +72,7 @@ from .registry import (
 )
 from ._text_filters import read_masked_source
 from ..pass_silence import silence_reason_for_candidates
+from ..type_backends import producers_of
 
 PASS_ID = make_pass_id("pyffi-linker")
 
@@ -590,10 +591,8 @@ PYFFI_REQUIREMENTS = [
     ),
     # CNF: anchor (python) AND any-of-impls (c/cpp/rust — ctypes/cffi/PyO3
     # target one of these native languages).
-    # WI-juzig: rust has two producers (tree-sitter ``rust``, SCIP ``rust_analyzer``);
-    # either satisfies the impl-side clause.
-    # WI-nanom: python has two producers too (ast ``python``, SCIP ``scip_python``).
-    depends_on=[["python", "scip_python"], ["c", "cpp", "rust", "rust_analyzer"]],
+    # Any producer of a language satisfies its clause.
+    depends_on=[producers_of("python"), ["c", "cpp", *producers_of("rust")]],
 )
 def pyffi_linker(ctx: LinkerContext) -> LinkerResult:
     """Python FFI linker for registry-based dispatch.

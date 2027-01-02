@@ -288,7 +288,7 @@ def test_a_failed_map_build_fails_the_step(tmp_path: Path) -> None:
 def test_the_map_is_built_with_the_scip_python_backend() -> None:
     """Opted in for this step only, through the environment, with the pinned
     producer installed and the heap V8 needs for this tree."""
-    from hypergumbo_core.backend_selection import SCIP_PYTHON_ENV_VAR, TRUTHY_VALUES
+    from hypergumbo_core.backend_selection import TRUTHY_VALUES
     from hypergumbo_core.scip_python_install import (
         SCIP_PYTHON_NPM_PACKAGE,
         SCIP_PYTHON_PINNED_VERSION,
@@ -297,7 +297,7 @@ def test_the_map_is_built_with_the_scip_python_backend() -> None:
     _name, commands = _map_step()
     step = _steps()[_name]
     env = step.get("environment") or {}
-    assert str(env.get(SCIP_PYTHON_ENV_VAR, "")).lower() in TRUTHY_VALUES, env
+    assert str(env.get("HYPERGUMBO_SCIP_PYTHON", "")).lower() in TRUTHY_VALUES, env
     assert "--max-old-space-size=" in str(env.get("NODE_OPTIONS", "")), env
     before = commands[:commands.index(_tail_from_map_build(commands)[0])]
     assert any(

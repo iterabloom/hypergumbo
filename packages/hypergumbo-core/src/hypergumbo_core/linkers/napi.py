@@ -72,6 +72,7 @@ from .. import resolved_by
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Symbol, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
 from ..same_site import before_the_verdict
+from ..type_backends import producers_of
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -417,7 +418,7 @@ NAPI_REQUIREMENTS = [
     ),
     # CNF: anchor (javascript — JS/TS share the analyzer pass id) AND
     # any-of-impls (c/cpp).
-    depends_on=[["javascript", "scip_typescript"], ["c", "cpp"]],
+    depends_on=[producers_of("javascript"), ["c", "cpp"]],
 )
 def napi_linker(ctx: LinkerContext) -> LinkerResult:
     """N-API linker for registry-based dispatch.

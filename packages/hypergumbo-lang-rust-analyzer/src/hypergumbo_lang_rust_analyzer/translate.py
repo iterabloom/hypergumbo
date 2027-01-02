@@ -277,7 +277,7 @@ def translate_scip_to_hg(
     # Edge.__post_init__ enforcement passes. Its id is a well-formed UUID that
     # resolves to nothing: the local run is constructed, harvested for its id
     # and discarded. Production passes a real run (the analyzer threads one
-    # through ``try_analyze_with_rust_analyzer``), and any caller that wants
+    # through ``backend_runner.run_backend``), and any caller that wants
     # provenance to flow into a parent run must do the same. Note the
     # asymmetry: ``Edge.__post_init__`` hard-raises on an empty value and
     # ``Symbol`` has no such guard, so without the stamping below the guarded

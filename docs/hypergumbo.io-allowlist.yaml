@@ -1017,9 +1017,8 @@ modules:
       - social pull
       - social adopt HASH
       purpose: 'tmp_artifact wrapper around TemporaryDirectory (gitleaks install; gitleaks
-        scan working directory; the grammar build directory; rust-analyzer graceful-degrade
-        probe; scip-python index scratch; scip-typescript index scratch; scip-go index scratch;
-        scip-java index scratch).
+        scan working directory; the grammar build directory; the index a type-checker
+        backend writes, in backend_runner.run_backend).
         SOCIAL: the directory (prefix hypergumbo-social-) holding the copies of the catalogue
         home an experiment runs against, and one (prefix hg-social-) holding the single overlay
         a family''s loader is asked to read; each is removed when its with block ends, on

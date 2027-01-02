@@ -3,8 +3,7 @@
 
 A type-checker backend for Go: scip-go loads a module's packages through the
 Go toolchain's own loader and writes what every name refers to. It executes
-nothing from the analysed repository. Its parts mirror the other SCIP
-backends:
+nothing from the analysed repository. Its parts:
 
 - ``modules.py`` lists the repository's Go modules and makes each module's
   index a piece of one index of the repository.
@@ -15,18 +14,14 @@ backends:
   the shared importer, plus what scip-go's output needs: an interface's
   methods are methods, a member of an outside type that the source calls is
   a call, and an outside callee keeps the package and type it is declared in.
-- ``gate.py`` answers "did the user ask?" (flag > environment > config
-  tiers, a preference, ADR-0045 ruling 5) and whether the program is there.
 - ``analyzer.py`` registers ``scip_go`` beside the ``go`` analyzer with the
   merge anchor the ADR-0057 pass pairs on.
+
+Whether it runs, how a run ends and what that says are every backend's
+(:mod:`hypergumbo_core.backend_runner`); what hypergumbo knows of it, and where
+the user's choice is read, is its entry in :mod:`hypergumbo_core.type_backends`.
 """
-from hypergumbo_lang_scip_go.gate import should_use_scip_go_backend
 from hypergumbo_lang_scip_go.invoke import (
-    ScipGoError,
-    ScipGoInvocationFailed,
-    ScipGoNoOutput,
-    ScipGoNotInstalled,
-    ScipGoRefused,
     index_modules,
     run_scip_go_index,
 )
@@ -41,13 +36,7 @@ ANALYZER_MODULES = [
 
 __all__ = [
     "ANALYZER_MODULES",
-    "ScipGoError",
-    "ScipGoInvocationFailed",
-    "ScipGoNoOutput",
-    "ScipGoNotInstalled",
-    "ScipGoRefused",
     "index_modules",
     "run_scip_go_index",
-    "should_use_scip_go_backend",
     "translate_scip_go_to_hg",
 ]

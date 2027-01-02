@@ -64,6 +64,7 @@ from .safety_zones import (
     backend_tools_write,
 )
 from .tool_path import backend_tools_root, neutral_directory, outside_path
+from .type_backends import TYPE_BACKENDS, type_backend
 
 NODE_VERSION = "22.23.5"
 _NODE_SHA256 = {
@@ -120,11 +121,12 @@ _GO_SETTING = re.compile(r"GO[A-Z0-9]+|C?GO_[A-Z0-9_]+")
 
 #: Roughly what each backend downloads and leaves on disk when the machine has
 #: none of what it needs, in megabytes. Said before anything is fetched.
-SIZES_MB = {
-    "scip-python": (90, 330), "scip-typescript": (90, 260), "scip-go": (125, 360),
-    "scip-java": (340, 470), "rust-analyzer": (250, 690),
-}
+SIZES_MB = {one.program: one.download_mb for one in TYPE_BACKENDS}
 BACKENDS = tuple(SIZES_MB)
+
+#: The private toolchains backends share (``TypeBackend.needs``), and what each
+#: left under the tools directory. One goes with the last backend that used it.
+_TOOLCHAINS = {"node": ("node",), "jdk": ("jdk",), "go": ("go", "bin/go")}
 
 
 class CannotInstall(Exception):
@@ -273,7 +275,8 @@ def _lock(name: str) -> str:
     return (files("hypergumbo_core") / "backend_locks" / name).read_text(encoding="utf-8")
 
 
-def _install_npm_indexer(name: str, say: Callable[[str], None]) -> None:
+def install_npm_indexer(name: str, say: Callable[[str], None]) -> None:
+    """Install an indexer npm publishes, from the lock file kept for it."""
     node = _node(say)
     lock = _lock(f"{name}.lock.json")
     root = json.loads(lock)["packages"][""]
@@ -314,7 +317,8 @@ def _check_jars(cache: Path) -> None:
                             + (", ".join(wrong[:5]) or "none was downloaded"))
 
 
-def _install_scip_java(say: Callable[[str], None]) -> None:
+def install_scip_java_program(say: Callable[[str], None]) -> None:
+    """Install scip-java through a pinned Coursier, with a JDK where there is none."""
     from .jvm_proxy import build_environment
     from .scip_java_install import SCIP_JAVA_ARTIFACT, SCIP_JAVA_MAIN_CLASS, SCIP_JAVA_PINNED_VERSION
 
@@ -382,7 +386,8 @@ def _check_go_modules(modules: Path) -> None:
                             + (", ".join(wrong[:5]) if fetched else "none was downloaded"))
 
 
-def _install_scip_go(say: Callable[[str], None]) -> None:
+def install_scip_go_program(say: Callable[[str], None]) -> None:
+    """Build scip-go from its pinned modules, with a Go where there is none."""
     from .scip_go_install import SCIP_GO_MODULE, SCIP_GO_PINNED_VERSION
 
     go = _go(say)
@@ -423,7 +428,8 @@ def _check_rust_manifest(rustup_home: Path, pinned: str) -> None:
                             "of hypergumbo expects, so it was not used")
 
 
-def _install_rust_analyzer(say: Callable[[str], None]) -> None:
+def install_rust_analyzer_program(say: Callable[[str], None]) -> None:
+    """Add rust-analyzer to the user's rustup, or install a private Rust that has it."""
     from .rust_analyzer_install import install_rust_analyzer
 
     if _look("rustup"):
@@ -447,17 +453,6 @@ def _install_rust_analyzer(say: Callable[[str], None]) -> None:
              RUSTUP_HOME=home / "rustup", CARGO_HOME=home / "cargo")
 
 
-def _install_program(name: str, say: Callable[[str], None]) -> None:
-    if name == "scip-java":
-        _install_scip_java(say)
-    elif name == "scip-go":
-        _install_scip_go(say)
-    elif name == "rust-analyzer":
-        _install_rust_analyzer(say)
-    else:
-        _install_npm_indexer(name, say)
-
-
 def install_backend(name: str, say: Callable[[str], None]) -> None:
     """Install what is missing of ``name``'s two halves.
 
@@ -465,7 +460,7 @@ def install_backend(name: str, say: Callable[[str], None]) -> None:
     first: where it cannot be installed, the package would be of no use.
     """
     if not has_program(name):
-        _install_program(name, say)
+        type_backend(name).install(say)
         if not has_program(name):
             raise InstallFailed(
                 f"{name} was installed, but {_look(name) or name} does not answer --version"
@@ -486,14 +481,10 @@ def remove_backend(name: str) -> bool:
     starter = root / "bin" / name
     if not starter.exists():
         return False
-    gone = [root / ("rust" if name == "rust-analyzer" else name)]
-    left = {other for other in BACKENDS if other != name and (root / "bin" / other).exists()}
-    if not left & {"scip-python", "scip-typescript"}:
-        gone.append(root / "node")
-    if "scip-java" not in left:
-        gone.append(root / "jdk")
-    if "scip-go" not in left:
-        gone += [root / "go", root / "bin" / "go"]
+    gone = [root / (type_backend(name).home or name)]
+    left = [other for other in TYPE_BACKENDS if other.program != name and (root / "bin" / other.program).exists()]
+    needed = {toolchain for other in left for toolchain in other.needs}
+    gone += [root / path for toolchain, paths in _TOOLCHAINS.items() if toolchain not in needed for path in paths]
     for path in gone:
         if path.exists():
             backend_tools_remove(path)

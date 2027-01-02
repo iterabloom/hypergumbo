@@ -1,13 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The scip-java backend's opt-in, trust grant, install probe and steps, CLI arm and launch wrapper.
+"""scip-java's trust grant, its install probe and its install steps.
 
-The backend is the fourth opt-in arm and the second, after rust-analyzer,
-whose indexing EXECUTES the analysed repository's code: scip-java runs the
-project's Maven or Gradle build. So it has rust-analyzer's tiers, not the
-npm indexers': flag > environment > the per-repository trust grant, and no
-config tier at all; ``--backend scip-java`` is gated on the wrapper package
-and the launcher, with the install steps printed at exit 2; a grant is
-revoked when any of the build's top-level files changes.
+A grant is the repository's owner saying yes to its build, so a change to any
+file the build is made of takes it back. How the backend is switched is every
+backend's: ``test_type_backends``.
 """
 from __future__ import annotations
 
@@ -15,27 +11,16 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
-from unittest.mock import patch
 
 import pytest
 
-from hypergumbo_core.backend_selection import (
-    RUST_ANALYZER_ENV_VAR,
-    SCIP_JAVA_ENV_VAR,
-    SCIP_PYTHON_ENV_VAR,
-    SCIP_GO_ENV_VAR,
-    SCIP_TYPESCRIPT_ENV_VAR,
-    resolve_rust_analyzer_optin,
-    resolve_scip_java_optin,
-    resolved_backend_set,
-)
 from hypergumbo_core.backend_trust import (
     jvm_build_files,
     manifests_of,
     read_decision,
     record_decision,
 )
-from hypergumbo_core.cli import BACKEND_CHOICES, build_parser, main
+from hypergumbo_core.cli import main
 from hypergumbo_core.install_steps import (
     COURSIER_REFERENCE,
     JDK_REFERENCE,
@@ -47,15 +32,8 @@ from hypergumbo_core.scip_java_install import (
     SCIP_JAVA_MAIN_CLASS,
     SCIP_JAVA_PINNED_VERSION,
     is_scip_java_available,
-    is_scip_java_integration_installed,
 )
 
-ENV = SCIP_JAVA_ENV_VAR
-#: The scip-typescript and scip-go backends are on by default and this machine
-#: may have their binaries: a test of this arm's resolved set, which passes
-#: ``environ`` itself (so no conftest pin reaches it), turns those backends off,
-#: so that what it asserts does not depend on what is installed where it runs.
-TS_AND_GO_OFF = {SCIP_TYPESCRIPT_ENV_VAR: "0", SCIP_GO_ENV_VAR: "0"}
 HOME = Path("/home/u")
 LOCAL_BIN_ON_PATH = {"PATH": "/usr/bin:/home/u/.local/bin"}
 
@@ -92,39 +70,6 @@ def a_registered_java_arm():
     reg._ANALYZER_REGISTRY.clear()
     reg._ANALYZER_REGISTRY.update(saved)
     reg._discovered = saved_flag
-
-
-class TestTheOptin:
-    def test_the_flag_outranks_the_environment_both_ways(self) -> None:
-        assert resolve_scip_java_optin(flag_choice="scip-java", environ={ENV: "0"}) is True
-        assert resolve_scip_java_optin(flag_choice="tree-sitter", environ={ENV: "1"}) is False
-        assert resolve_scip_java_optin(environ={ENV: "yes"}) is True
-        assert resolve_scip_java_optin(environ={}) is None
-
-    def test_another_backends_flag_says_nothing_about_this_one(self) -> None:
-        assert resolve_scip_java_optin(flag_choice="scip-typescript", environ={}) is None
-        assert resolve_rust_analyzer_optin(flag_choice="scip-java", environ={}) is None
-
-    def test_a_trust_grant_is_the_durable_opt_in(
-        self, tmp_path: Path, a_registered_java_arm: None,
-    ) -> None:
-        state = {"XDG_STATE_HOME": str(tmp_path / "state")}
-        repo = tmp_path / "repo"
-        repo.mkdir()
-        assert resolve_scip_java_optin(environ=state, repo_root=repo) is None
-        record_decision(repo, "scip_java", True, environ=state)
-        assert resolve_scip_java_optin(environ=state, repo_root=repo) is True
-        # The environment's explicit no is not overridden by the grant.
-        assert resolve_scip_java_optin(environ={**state, ENV: "0"}, repo_root=repo) is False
-
-    def test_a_config_file_cannot_turn_it_on(self, tmp_path: Path) -> None:
-        """No config tier: a ``.hypergumbo.toml`` the analysed repository ships
-        must never start its build."""
-        repo = tmp_path / "repo"
-        (repo).mkdir()
-        (repo / ".hypergumbo.toml").write_text("[backends]\nscip_java = true\n")
-        env = {"XDG_STATE_HOME": str(tmp_path / "state"), "XDG_CONFIG_HOME": str(tmp_path / "cfg")}
-        assert resolve_scip_java_optin(environ=env, repo_root=repo) is None
 
 
 def _write(root: Path, rel: str, text: str = "x\n") -> None:
@@ -324,29 +269,6 @@ class TestTheTrustGrant:
         assert "REVOKED" in out and "A build file (pom.xml, *.gradle" in out
 
 
-class TestTheResolvedBackendSet:
-    def test_it_names_the_arm_when_it_will_run(self, tmp_path: Path) -> None:
-        assert resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "1", **TS_AND_GO_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"},
-            is_scip_java_available=lambda: True,
-        ) == ("scip_java",)
-        assert resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "1", **TS_AND_GO_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"},
-            is_scip_java_available=lambda: False,
-        ) == ()
-
-    def test_the_default_probe_is_the_real_one(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        import hypergumbo_core.scip_java_install as install
-
-        monkeypatch.setattr(install, "is_scip_java_available", lambda **_: True)
-        assert resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "1", **TS_AND_GO_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"}) == ("scip_java",)
-        monkeypatch.setattr(install, "is_scip_java_available", lambda **_: False)
-        assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1", **TS_AND_GO_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"}) == ()
-
-
 class TestTheProbes:
     def test_the_constants_name_the_pinned_artifact(self) -> None:
         assert SCIP_JAVA_BINARY == "scip-java"
@@ -382,14 +304,6 @@ class TestTheProbes:
 
         for runner in (hangs, broken):
             assert is_scip_java_available(which=lambda n, **_: f"/x/{n}", runner=runner) is False
-
-    def test_the_integration_probe_looks_the_module_up(self) -> None:
-        asked: list = []
-        assert is_scip_java_integration_installed(
-            find_spec=lambda name: asked.append(name) or object()) is True
-        assert asked == ["hypergumbo_lang_scip_java"]
-        assert is_scip_java_integration_installed(find_spec=lambda name: None) is False
-
 
 class TestTheInstallSteps:
     @pytest.mark.parametrize("proxy", ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"])
@@ -455,58 +369,3 @@ class TestTheInstallSteps:
 
     def test_the_defaults_read_this_machine(self) -> None:
         assert "scip-java --version" in scip_java_install_steps()
-
-
-class TestTheFlag:
-    @pytest.fixture(autouse=True)
-    def _scrub(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        for name in (ENV, SCIP_PYTHON_ENV_VAR, SCIP_TYPESCRIPT_ENV_VAR, RUST_ANALYZER_ENV_VAR):
-            monkeypatch.delenv(name, raising=False)
-
-    def test_it_is_an_accepted_choice(self) -> None:
-        assert "scip-java" in BACKEND_CHOICES
-        parsed = build_parser().parse_args(["--backend", "scip-java", "cache-status"])
-        assert parsed.backend == "scip-java"
-
-    def test_a_missing_package_exits_two_saying_how_to_set_it_up(
-        self, capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        with patch("hypergumbo_core.scip_java_install.is_scip_java_integration_installed",
-                   return_value=False):
-            with pytest.raises(SystemExit) as exc_info:
-                main(["--backend", "scip-java", "cache-status", "--quiet"])
-        assert exc_info.value.code == 2
-        assert ENV not in os.environ
-        err = capsys.readouterr().err
-        assert "--backend scip-java isn't set up yet" in err
-        assert "hypergumbo install-backend scip-java" in err
-
-    def test_a_missing_launcher_exits_two_the_same_way(
-        self, capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        with patch("hypergumbo_core.scip_java_install.is_scip_java_integration_installed",
-                   return_value=True), \
-             patch("hypergumbo_core.scip_java_install.is_scip_java_available",
-                   return_value=False):
-            with pytest.raises(SystemExit) as exc_info:
-                main(["--backend", "scip-java", "cache-status", "--quiet"])
-        assert exc_info.value.code == 2
-        assert ENV not in os.environ
-        err = capsys.readouterr().err
-        assert "--backend scip-java isn't set up yet" in err
-        assert "hypergumbo install-backend scip-java" in err
-
-    def test_present_and_available_sets_the_transport_and_no_other(self) -> None:
-        with patch("hypergumbo_core.scip_java_install.is_scip_java_integration_installed",
-                   return_value=True), \
-             patch("hypergumbo_core.scip_java_install.is_scip_java_available",
-                   return_value=True), \
-             patch("hypergumbo_core.cli.cmd_cache_status", return_value=0):
-            assert main(["--backend", "scip-java", "cache-status", "--quiet"]) == 0
-        assert os.environ.get(ENV) == "1"
-        assert SCIP_TYPESCRIPT_ENV_VAR not in os.environ and RUST_ANALYZER_ENV_VAR not in os.environ
-
-    def test_tree_sitter_turns_it_off(self) -> None:
-        with patch("hypergumbo_core.cli.cmd_cache_status", return_value=0):
-            assert main(["--backend", "tree-sitter", "cache-status", "--quiet"]) == 0
-        assert os.environ.get(ENV) == "0"

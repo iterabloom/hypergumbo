@@ -447,15 +447,13 @@ class TestTheRestOfTheRun:
     def test_every_supplied_backend_counts_as_running_and_none_is_probed(
         self, root: Path, given: Any,
     ) -> None:
-        def probed() -> bool:
+        def probed(_name: str) -> bool:
             raise AssertionError("a program was looked for")
 
         settle_supplied_indexes(
             [given(_index(_document("src/shapes.py"), tool=tool), tool) for tool in PRODUCERS], root)
         assert resolved_backend_set(
-            repo_root=root, is_available=probed, is_scip_python_available=probed,
-            is_scip_typescript_available=probed, is_scip_go_available=probed,
-            is_scip_java_available=probed,
+            repo_root=root, has_program=probed,
         ) == ("rust_analyzer", "scip_python", "scip_typescript", "scip_go", "scip_java")
 
     def test_nobody_is_asked_about_a_backend_that_does_not_run(self, root: Path, given: Any) -> None:

@@ -10,21 +10,17 @@ import sys
 from pathlib import Path
 from typing import Callable, Optional
 
+from ..type_backends import TYPE_BACKENDS, backends_by_name, type_backend
 from .output import _write_out_file
 
 
-BACKEND_CHOICES: tuple[str, ...] = (
-    "tree-sitter", "rust-analyzer", "scip-python", "scip-typescript", "scip-go", "scip-java",
-)
+BACKEND_CHOICES: tuple[str, ...] = ("tree-sitter", *(one.program for one in TYPE_BACKENDS))
 """The values ``--backend`` accepts: the root parser's ``choices=`` and the
 pre-scan's validation read this one tuple, so they cannot drift apart."""
 
 
 #: What the built-in analyzer reads in a backend's place.
-_BACKEND_LANGUAGES = {
-    "scip-python": "Python", "scip-typescript": "TypeScript and JavaScript", "scip-go": "Go",
-    "scip-java": "Java and Kotlin", "rust-analyzer": "Rust",
-}
+_BACKEND_LANGUAGES = {one.program: one.reads for one in TYPE_BACKENDS}
 
 
 def cmd_backend_agreement(args: argparse.Namespace) -> int:
@@ -90,6 +86,8 @@ def cmd_trust_backend(args: argparse.Namespace) -> int:
     repo_root = Path(args.path).resolve()
     backend = args.backend_name
     revoking, advisory = manifests_of(backend)
+    known = backends_by_name().get(backend)
+    runs_code = known.runs_code if known is not None else None
     revoking_names = ", ".join(revoking)
 
     if args.show:
@@ -103,7 +101,7 @@ def cmd_trust_backend(args: argparse.Namespace) -> int:
             # here would be true of the effective answer and misleading about
             # what happened.
             print(f"{backend}: REVOKED for {decision.repo_path}")
-            if backend == "scip_java":
+            if runs_code is not None and runs_code.digest is not None:
                 changed = f"A build file ({revoking_names}, anywhere in the tree)"
             else:
                 changed = revoking_names if len(revoking) == 1 else f"One of {revoking_names}"
@@ -133,10 +131,7 @@ def cmd_trust_backend(args: argparse.Namespace) -> int:
     print(f"{verb} {backend} for {repo_root}")
     print(f"  recorded in {trust_store_root()}")
     if granted:
-        what = (
-            "its Maven or Gradle build, and every build script and plugin it declares,"
-            if backend == "scip_java" else "its build scripts (build.rs) and proc macros"
-        )
+        what = runs_code.briefly if runs_code is not None else "code of this repository"
         print(f"  Indexing this repository will run {what} as you.")
     return 0
 
@@ -150,13 +145,13 @@ def cmd_install_rust_analyzer(args: argparse.Namespace) -> int:
     when the integration package is missing \u2014 installing the binary
     alone leaves the SCIP backend a silent no-op. (WI-jinoh / BUG-06)
     """
+    from ..backend_presence import has_package
     from ..rust_analyzer_install import (
         install_rust_analyzer,
         is_rust_analyzer_available,
-        is_rust_analyzer_integration_installed,
     )
 
-    integration_installed = is_rust_analyzer_integration_installed()
+    integration_installed = has_package("rust-analyzer")
 
     if args.check:
         available = is_rust_analyzer_available()
@@ -287,7 +282,7 @@ def cmd_install_backend(args: argparse.Namespace) -> int:
 
 def _backend_from_now_on(name: str) -> str:
     """What installing ``name`` changes about later runs."""
-    if name in ("rust-analyzer", "scip-java"):
+    if type_backend(name).runs_code is not None:
         return "repositories will be analysed with it once you say yes: it runs their code."
     return "will be analysed with it from now on."
 

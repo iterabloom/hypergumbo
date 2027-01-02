@@ -4,7 +4,6 @@
 The project's build does not run, nobody is asked for it, and nothing says it runs.
 """
 # covers: packages/hypergumbo-lang-scip-java/src/hypergumbo_lang_scip_java/analyzer.py
-# covers: packages/hypergumbo-lang-scip-java/src/hypergumbo_lang_scip_java/gate.py
 from __future__ import annotations
 
 from pathlib import Path

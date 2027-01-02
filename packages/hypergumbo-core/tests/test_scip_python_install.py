@@ -17,7 +17,6 @@ from hypergumbo_core.scip_python_install import (
     SCIP_PYTHON_NPM_PACKAGE,
     SCIP_PYTHON_PINNED_VERSION,
     is_scip_python_available,
-    is_scip_python_integration_installed,
 )
 
 
@@ -65,19 +64,3 @@ class TestTheBinaryProbe:
 
         assert is_scip_python_available(which=_found, runner=timeout) is False
         assert is_scip_python_available(which=_found, runner=oserror) is False
-
-
-class TestTheIntegrationProbe:
-    def test_present_and_absent(self) -> None:
-        assert is_scip_python_integration_installed(find_spec=lambda name: object()) is True
-        assert is_scip_python_integration_installed(find_spec=lambda name: None) is False
-
-    def test_the_default_asks_importlib_for_the_package(self) -> None:
-        asked: list[str] = []
-
-        def find_spec(name: str):
-            asked.append(name)
-            return None
-
-        is_scip_python_integration_installed(find_spec=find_spec)
-        assert asked == ["hypergumbo_lang_scip_python"]

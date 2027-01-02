@@ -190,16 +190,13 @@ def test_by_default_the_terminal_is_stdin_and_stderr(java_repo: Path, environ: d
 
 
 def test_installed_means_both_halves(tmp_path: Path, monkeypatch) -> None:
-    from hypergumbo_core import rust_analyzer_install, scip_java_install
+    from hypergumbo_core.type_backends import TypeBackend
 
-    for module, package, program in (
-        (rust_analyzer_install, "is_rust_analyzer_integration_installed", "is_rust_analyzer_available"),
-        (scip_java_install, "is_scip_java_integration_installed", "is_scip_java_available"),
-    ):
-        backend = "rust_analyzer" if module is rust_analyzer_install else "scip_java"
+    for backend in ("rust_analyzer", "scip_java"):
         for has_package, has_program in ((True, True), (True, False), (False, True)):
-            monkeypatch.setattr(module, package, lambda has=has_package: has)
-            monkeypatch.setattr(module, program, lambda repo_root=None, has=has_program: has)
+            monkeypatch.setattr(TypeBackend, "has_package", lambda _self, has=has_package: has)
+            monkeypatch.setattr(f"hypergumbo_core.{backend}_install.is_{backend}_available",
+                                lambda repo_root=None, has=has_program: has)
             assert REAL_INSTALLED(backend, tmp_path) is (has_package and has_program)
 
 

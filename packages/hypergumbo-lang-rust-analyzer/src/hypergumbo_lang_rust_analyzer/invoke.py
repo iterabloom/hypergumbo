@@ -12,7 +12,7 @@ a single function, :func:`run_rust_analyzer_scip`, that:
    workspace: ``hypergumbo_core.tool_path.resolve_outside`` skips every
    relative ``PATH`` entry and every entry inside the workspace, and
    refuses an answer that resolves inside it
-   (:class:`RustAnalyzerRefused`, with the reason).
+   (:class:`~.backend_runner.IndexerRefused`, with the reason).
 2. Invokes ``rust-analyzer scip <workspace>`` with stdout/stderr
    captured, a configurable timeout, a scratch cwd, and the environment
    with that same ``PATH`` (``outside_environment``), so the ``cargo`` it
@@ -43,82 +43,19 @@ Why This Design
   directories so callers can manage cleanup and reuse for caching if
   they choose.
 
-Out of scope for this module — each has SHIPPED and lives in a sibling
-(WI-duzul is closed; this list names owners, not pending work):
-* Analyzer-registry wiring — ``analyzer.py``, registered via
-  ``@register_analyzer("rust_analyzer", priority=45, languages=["rust"],
-  backend="scip")``, above ``rust.py``.
-* The opt-in tiers (``--backend rust-analyzer`` CLI flag >
-  ``HYPERGUMBO_RUST_ANALYZER`` env var > per-repo trust record) that gate
-  whether the shell-out fires at all — ``gate.py``.
-* Graceful-degrade when the binary is absent (WI-nohah) —
-  ``graceful_degrade.py``, which returns
-  ``ScipAttempt.failure(silence_code, detail)`` so ``analyzer.py`` records a
-  coded skip and ``rust.py`` remains the Rust producer. Callers still decide what to do with
-  :class:`RustAnalyzerNotInstalled`.
+Whether this launch happens at all, and what a failure of it becomes, is
+decided in :mod:`hypergumbo_core.backend_runner`.
 """
 
 from __future__ import annotations
 
 import os
-import subprocess  # nosec B404 — required for rust-analyzer scip invocation
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
-from hypergumbo_core.memory_headroom import stop_if_indexer_ran_out
+from hypergumbo_core.backend_runner import find_program, start_indexer, written_index
 from hypergumbo_core.safety_zones import backend_index_rust_analyzer
-from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
-
-
-class RustAnalyzerError(Exception):
-    """Base class for :func:`run_rust_analyzer_scip` failures."""
-
-
-class RustAnalyzerNotInstalled(RustAnalyzerError):
-    """Raised when the ``rust-analyzer`` binary is not resolvable.
-
-    Callers should catch this and fall through to the tree-sitter
-    ``rust.py`` analyzer (WI-nohah). The message carries the binary
-    name the caller asked for so a misconfigured ``rust_analyzer_bin``
-    kwarg is visible in the error text.
-    """
-
-
-class RustAnalyzerRefused(RustAnalyzerNotInstalled):
-    """The binary resolves inside the analysed workspace; the message says where."""
-
-
-class RustAnalyzerInvocationFailed(RustAnalyzerError):
-    """Raised when the binary ran but exited non-zero or timed out.
-
-    The exception carries the captured stderr (best-effort; empty
-    bytes when the process was killed before producing any output) and
-    the exit code (``None`` for the timeout path, where we killed the
-    process ourselves and no exit code was produced), which the
-    graceful-degrade layer prints. A failure for lack of memory is not
-    this exception but a ``MemoryPressureError``, which ends the run.
-    """
-
-    def __init__(
-        self, message: str, stderr: bytes, *, returncode: Optional[int] = None,
-    ) -> None:
-        super().__init__(message)
-        self.stderr = stderr
-        self.returncode = returncode
-
-
-class RustAnalyzerNoOutput(RustAnalyzerError):
-    """Raised when the invocation succeeded but no ``index.scip`` was written.
-
-    This happens when ``rust-analyzer`` cannot parse the workspace
-    (e.g. missing ``Cargo.toml`` at the requested path, or a
-    ``cargo metadata`` error) but still exits 0. The captured stderr is
-    attached so the caller can surface the underlying cargo diagnostic.
-    """
-
-    def __init__(self, message: str, stderr: bytes) -> None:
-        super().__init__(message)
-        self.stderr = stderr
+from hypergumbo_core.tool_path import Which, outside_environment
 
 
 def run_rust_analyzer_scip(
@@ -128,7 +65,7 @@ def run_rust_analyzer_scip(
     rust_analyzer_bin: str = "rust-analyzer",
     timeout_sec: float = 600.0,
     which: Optional[Which] = None,
-    runner: Optional[callable] = None,  # type: ignore[valid-type]
+    runner: Optional[Callable[..., Any]] = None,
     environ: Optional[Mapping[str, str]] = None,
 ) -> bytes:
     """Run ``rust-analyzer scip`` on *workspace* and return the SCIP bytes.
@@ -149,58 +86,14 @@ def run_rust_analyzer_scip(
     so tests can exercise the success / non-zero-exit / timeout /
     no-output paths without actually spawning rust-analyzer.
 
-    Raises :class:`RustAnalyzerNotInstalled`, :class:`RustAnalyzerInvocationFailed`,
-    or :class:`RustAnalyzerNoOutput` per the module docstring.
+    Raises the errors of :mod:`hypergumbo_core.backend_runner`, per the module
+    docstring.
     """
     env = os.environ if environ is None else environ
-    resolved, refused = resolve_outside(rust_analyzer_bin, workspace, env, which=which)
-    if refused is not None:
-        raise RustAnalyzerRefused(refused)
-    if resolved is None:
-        raise RustAnalyzerNotInstalled(
-            f"rust-analyzer binary not found on PATH "
-            f"(requested: {rust_analyzer_bin!r})",
-        )
-
-    # resolved comes from resolve_outside; never shell=True; args are
-    # list-form.
-    # INV-tusos: the default launcher is the declared ``analyser_backend``
-    # zone wrapper, so the self-proof sees the launch; ``runner`` stays the
-    # test seam.
-    run = runner if runner is not None else backend_index_rust_analyzer
-    cmd = [resolved, "scip", str(workspace)]
-    try:
-        completed = run(  # nosec B603
-            cmd,
-            cwd=str(cwd),
-            capture_output=True,
-            timeout=timeout_sec,
-            env=outside_environment(workspace, env),
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise RustAnalyzerInvocationFailed(
-            f"rust-analyzer scip timed out after {timeout_sec}s",
-            exc.stderr or b"",
-            returncode=None,
-        ) from exc
-    except OSError as exc:
-        # Gone since the probe, not executable, a bad interpreter line: the
-        # backend is skipped with this reason, not recorded as a crash.
-        raise RustAnalyzerNotInstalled(f"could not launch {resolved!r}: {exc}") from exc
-
-    if completed.returncode != 0:
-        stop_if_indexer_ran_out(
-            "rust-analyzer", completed.returncode, completed.stderr or b"")
-        raise RustAnalyzerInvocationFailed(
-            f"rust-analyzer scip exited {completed.returncode}",
-            completed.stderr or b"",
-            returncode=completed.returncode,
-        )
-
-    index_path = cwd / "index.scip"
-    if not index_path.is_file():
-        raise RustAnalyzerNoOutput(
-            "rust-analyzer scip exited 0 but produced no index.scip",
-            completed.stderr or b"",
-        )
-    return index_path.read_bytes()
+    resolved = find_program(rust_analyzer_bin, workspace, env, which=which)
+    completed = start_indexer(
+        runner if runner is not None else backend_index_rust_analyzer, [resolved, "scip", str(workspace)],
+        what="rust-analyzer scip", where=workspace, timeout_sec=timeout_sec,
+        cwd=str(cwd), capture_output=True, env=outside_environment(workspace, env),
+    )
+    return written_index(completed, cwd / "index.scip", what="rust-analyzer scip", where=workspace)

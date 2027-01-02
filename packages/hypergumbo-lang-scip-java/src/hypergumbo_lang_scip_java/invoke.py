@@ -12,7 +12,7 @@ backend's opt-in is a trust grant (:mod:`hypergumbo_core.backend_selection`).
 WHICH BUILD (:func:`build_tool_of`). A ``pom.xml`` at the repository root is
 a Maven build; a ``build.gradle(.kts)`` or ``settings.gradle(.kts)`` there is
 a Gradle build. With both, Maven is chosen and the choice is logged. With
-neither there is nothing to run, and :class:`ScipJavaNoBuild` says so. The
+neither there is nothing to run, and :class:`~.backend_runner.NothingToBuild` says so. The
 tool is passed as ``--build-tool`` so scip-java never guesses differently.
 
 WHICH GOALS. scip-java's own default for Maven is ``clean verify
@@ -63,7 +63,7 @@ wrapper and init script go to the system temp directory and are removed.
 WHICH LAUNCHER. ``scip-java`` is found over the ``PATH`` entries outside the
 repository (``hypergumbo_core.tool_path.resolve_outside``: no relative
 entry, no entry inside the repository), an answer that resolves inside it
-is refused (:class:`ScipJavaRefused`, with the reason), and the build gets
+is refused (:class:`~.backend_runner.IndexerRefused`, with the reason), and the build gets
 that same ``PATH`` (``outside_environment``), so the ``java``, ``mvn`` or
 ``gradle`` it starts from ``PATH`` is not found in the repository either. A
 wrapper the build itself names (``./gradlew``, ``./mvnw``) is the
@@ -79,11 +79,18 @@ from html import escape
 from pathlib import Path
 from typing import Any, Callable, List, Mapping, Optional
 
+from hypergumbo_core.backend_runner import (
+    IndexerFailed,
+    IndexerWroteNothing,
+    NothingToBuild,
+    find_program,
+    start_indexer,
+)
 from hypergumbo_core.jvm_proxy import build_environment, non_proxy_hosts, proxy_endpoints
 from hypergumbo_core.memory_headroom import stop_if_indexer_ran_out
 from hypergumbo_core.safety_zones import backend_index_scip_java, tmp_artifact_write
 from hypergumbo_core.scip_java_install import SCIP_JAVA_BINARY
-from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
+from hypergumbo_core.tool_path import Which, outside_environment
 
 MAVEN = "maven"
 GRADLE = "gradle"
@@ -103,39 +110,6 @@ GRADLE_ARGUMENTS = ("clean", "scipPrintDependencies", "scipCompileAll", "--conti
 _TAIL_LINES = 25
 
 
-class ScipJavaError(Exception):
-    """Base class for :func:`run_scip_java_index` failures."""
-
-
-class ScipJavaNotInstalled(ScipJavaError):
-    """The ``scip-java`` launcher is not resolvable."""
-
-
-class ScipJavaRefused(ScipJavaNotInstalled):
-    """The launcher resolves inside the analysed repository; the message says where."""
-
-
-class ScipJavaNoBuild(ScipJavaError):
-    """The repository root holds no Maven or Gradle build."""
-
-
-class ScipJavaInvocationFailed(ScipJavaError):
-    """The build ran and wrote no index: it exited non-zero or timed out."""
-
-    def __init__(self, message: str, output: bytes, *, returncode: Optional[int] = None) -> None:
-        super().__init__(message)
-        self.output = output
-        self.returncode = returncode
-
-
-class ScipJavaNoOutput(ScipJavaError):
-    """The invocation exited 0 but wrote no index."""
-
-    def __init__(self, message: str, output: bytes) -> None:
-        super().__init__(message)
-        self.output = output
-
-
 def build_tool_of(repo_root: Path, *, log: Optional[Callable[[str], None]] = None) -> str:
     """``"maven"`` or ``"gradle"``: the build at the repository root."""
     maven = any((repo_root / name).is_file() for name in _MAVEN_FILES)
@@ -146,7 +120,7 @@ def build_tool_of(repo_root: Path, *, log: Optional[Callable[[str], None]] = Non
         return MAVEN
     if gradle:
         return GRADLE
-    raise ScipJavaNoBuild(f"no pom.xml, build.gradle(.kts) or settings.gradle(.kts) at {repo_root}")
+    raise NothingToBuild(f"no pom.xml, build.gradle(.kts) or settings.gradle(.kts) at {repo_root}")
 
 
 def maven_proxy_settings(environ: Mapping[str, str]) -> Optional[str]:
@@ -215,13 +189,7 @@ def run_scip_java_index(
     import os
 
     env_in = os.environ if environ is None else environ
-    resolved, refused = resolve_outside(scip_java_bin, repo_root, env_in, which=which)
-    if refused is not None:
-        raise ScipJavaRefused(refused)
-    if resolved is None:
-        # The install steps live in the analyzer's warning, not here: this
-        # message becomes the pass's skip_reason in the emitted map.
-        raise ScipJavaNotInstalled(f"'{scip_java_bin}' is not on PATH")
+    resolved = find_program(scip_java_bin, repo_root, env_in, which=which)
     child_env = build_environment(outside_environment(repo_root, env_in))
     tool = build_tool_of(repo_root, log=log)
     output = scratch / "index.scip"
@@ -234,21 +202,10 @@ def run_scip_java_index(
     # The default launcher is the declared ``analyser_backend`` zone wrapper,
     # so the self-proof sees the launch; ``runner`` stays the test seam.
     run = runner if runner is not None else backend_index_scip_java
-    try:
-        completed = run(  # nosec B603 — argv is built here from a resolved binary
-            argv, cwd=str(repo_root), env=child_env,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout_sec, check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        captured = exc.output if isinstance(exc.output, bytes) else b""
-        raise ScipJavaInvocationFailed(
-            f"scip-java index timed out after {timeout_sec:.0f}s on {repo_root}"
-            f"{_last_lines(captured)}", captured,
-        ) from exc
-    except OSError as exc:
-        # Gone since the probe, not executable, a bad interpreter line: the
-        # backend is skipped with this reason, not recorded as a crash.
-        raise ScipJavaNotInstalled(f"could not launch '{resolved}': {exc}") from exc
+    completed = start_indexer(
+        run, argv, what="scip-java index", where=repo_root, timeout_sec=timeout_sec,
+        cwd=str(repo_root), env=child_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
     captured = completed.stdout or b""
     stop_if_indexer_ran_out(f"scip-java ({tool})", completed.returncode, captured)
     if not output.is_file() and completed.returncode != 0:
@@ -272,14 +229,13 @@ def run_scip_java_index(
                 return output.read_bytes()
     if not output.is_file():
         if completed.returncode != 0:
-            raise ScipJavaInvocationFailed(
+            raise IndexerFailed(
                 f"scip-java index ({tool}) exited {completed.returncode} on {repo_root} and wrote "
                 f"no index; the build's last lines:\n{_tail(captured)}",
-                captured, returncode=completed.returncode,
+                returncode=completed.returncode,
             )
-        raise ScipJavaNoOutput(
-            f"scip-java index exited 0 but wrote no {output}{_last_lines(captured)}", captured,
-        )
+        raise IndexerWroteNothing(
+            f"scip-java index exited 0 but wrote no {output}{_last_lines(captured)}")
     if completed.returncode != 0:
         log(
             f"scip-java index ({tool}) exited {completed.returncode} on {repo_root} but wrote an "

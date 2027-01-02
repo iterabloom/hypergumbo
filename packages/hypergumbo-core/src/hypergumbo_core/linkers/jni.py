@@ -57,6 +57,7 @@ from typing import Optional
 
 from .. import resolved_by
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Symbol, make_pass_id
+from ..type_backends import producers_of
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -318,10 +319,8 @@ def link_jni(java_symbols: list[Symbol], native_symbols: list[Symbol]) -> JniLin
     requirements=JNI_REQUIREMENTS,
     activation=LinkerActivation(language_pairs=[("java", "c"), ("java", "cpp"), ("java", "rust")]),
     # CNF: anchor (java) AND any-of-impls (c/cpp/rust).
-    # WI-juzig: rust has two producers (tree-sitter ``rust``, SCIP ``rust_analyzer``);
-    # either satisfies the impl-side clause. Java has two as well (tree-sitter
-    # ``java``, SCIP ``scip_java``); either satisfies the anchor clause.
-    depends_on=[["java", "scip_java"], ["c", "cpp", "rust", "rust_analyzer"]],
+    # Any producer of a language satisfies its clause.
+    depends_on=[producers_of("java"), ["c", "cpp", *producers_of("rust")]],
 )
 def jni_linker(ctx: LinkerContext) -> LinkerResult:
     """JNI linker for registry-based dispatch.

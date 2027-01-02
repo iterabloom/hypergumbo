@@ -172,18 +172,10 @@ def definitions(
 def plain_survey(folder: Path, out: Path) -> None:
     """A survey of ``folder`` by the syntax analyzers alone, saying nothing:
     only the definitions are read from it."""
-    from ..backend_selection import (
-        RUST_ANALYZER_ENV_VAR,
-        SCIP_GO_ENV_VAR,
-        SCIP_JAVA_ENV_VAR,
-        SCIP_PYTHON_ENV_VAR,
-        SCIP_TYPESCRIPT_ENV_VAR,
-    )
+    from ..type_backends import TYPE_BACKENDS
     from .survey import run_survey
 
-    off = dict.fromkeys((
-        RUST_ANALYZER_ENV_VAR, SCIP_GO_ENV_VAR, SCIP_JAVA_ENV_VAR, SCIP_PYTHON_ENV_VAR,
-        SCIP_TYPESCRIPT_ENV_VAR), "0")
+    off = {one.variable: "0" for one in TYPE_BACKENDS}
     before = {name: os.environ[name] for name in off if name in os.environ}
     os.environ.update(off)
     try:

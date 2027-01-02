@@ -29,7 +29,8 @@ from typing import Dict
 
 import pytest
 
-from hypergumbo_lang_scip_typescript.analyzer import analyze_typescript_with_scip_impl
+from hypergumbo_core.backend_runner import run_backend
+from hypergumbo_lang_scip_typescript.analyzer import ARM
 
 from recorded_scip_typescript_0_4_0 import corpus_project_index_bytes, corpus_project_root
 
@@ -81,7 +82,7 @@ def test_the_backend_runs_the_users_tools_and_none_of_the_repositorys(
     monkeypatch.setenv("PATH", _hostile_path(repo, where["tools"]))
     monkeypatch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "1")
     logged: list[str] = []
-    result = analyze_typescript_with_scip_impl(repo, log=logged.append)
+    result = run_backend(ARM, repo, log=logged.append)
     assert sorted(p.name for p in where["markers"].iterdir()) == []
     # Reach: the stand-in ran, so the backend translated its recorded index.
     assert result.skipped is False, (result.skip_reason, logged)

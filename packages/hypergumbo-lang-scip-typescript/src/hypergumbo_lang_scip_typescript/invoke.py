@@ -45,7 +45,7 @@ loads none of it.
 WHAT RUNS. The binary and the ``node`` its ``#!/usr/bin/env node`` line asks for are
 found over the ``PATH`` entries that are absolute and outside the repository
 (:mod:`hypergumbo_core.tool_path`); the child gets that ``PATH`` too. One
-that resolves inside the repository is refused (:class:`ScipTypescriptRefused`)
+that resolves inside the repository is refused (:class:`~.backend_runner.IndexerRefused`)
 and the backend is skipped with the reason; so is a binary that cannot be
 launched at all. ``NODE_OPTIONS`` and ``NODE_PATH`` pass through, with a
 heap limit added when the user set none (``node_memory``): they are the
@@ -62,7 +62,7 @@ is lost with it (repositories that test tooling commit broken configs on
 purpose). :func:`index_projects` therefore runs the projects together and,
 when that run fails, one at a time, keeping the ones that succeed and
 reporting the ones that do not. A run whose projects hold no file exits 1
-with "no files got indexed"; that is an answer (:class:`ScipTypescriptNoFiles`),
+with "no files got indexed"; that is an answer (:class:`NoFilesInProjects`),
 not a crash.
 
 :func:`run_scip_typescript_index` confirms the binary resolves, runs it with
@@ -76,12 +76,19 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess  # nosec B404 — required for the scip-typescript invocation
 from pathlib import Path
 from typing import Any, Callable, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from hypergumbo_core.backend_runner import (
+    IndexerError,
+    IndexerFailed,
+    IndexerRefused,
+    IndexerWroteNothing,
+    find_program,
+    start_indexer,
+    written_index,
+)
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.memory_headroom import stop_if_indexer_ran_out
 from hypergumbo_core.node_memory import with_heap_limit
 from hypergumbo_core.safety_zones import (
     backend_index_scip_typescript,
@@ -111,37 +118,8 @@ REST_COMPILER_OPTIONS = {
 }
 
 
-class ScipTypescriptError(Exception):
-    """Base class for :func:`run_scip_typescript_index` failures."""
-
-
-class ScipTypescriptNotInstalled(ScipTypescriptError):
-    """The ``scip-typescript`` binary is not resolvable."""
-
-
-class ScipTypescriptRefused(ScipTypescriptNotInstalled):
-    """The binary, or the ``node`` it needs, resolves inside the analysed repository."""
-
-
-class ScipTypescriptInvocationFailed(ScipTypescriptError):
-    """The binary ran but exited non-zero or timed out; carries stderr and the exit code."""
-
-    def __init__(self, message: str, stderr: bytes, *, returncode: Optional[int] = None) -> None:
-        super().__init__(message)
-        self.stderr = stderr
-        self.returncode = returncode
-
-
-class ScipTypescriptNoFiles(ScipTypescriptError):
+class NoFilesInProjects(IndexerError):
     """The projects of the run held no file to index (the indexer's exit 1)."""
-
-
-class ScipTypescriptNoOutput(ScipTypescriptError):
-    """The invocation exited 0 but wrote no index."""
-
-    def __init__(self, message: str, stderr: bytes) -> None:
-        super().__init__(message)
-        self.stderr = stderr
 
 
 def repository_projects(repo_root: Path) -> List[Path]:
@@ -205,54 +183,26 @@ def run_scip_typescript_index(
     docstring, WHAT RUNS).
     """
     env = os.environ if environ is None else environ
-    resolved, refused = resolve_outside(scip_typescript_bin, repo_root, env, which=which)
-    if refused is not None:
-        raise ScipTypescriptRefused(refused)
-    if resolved is None:
-        # The install steps live in the analyzer's warning, not here: this
-        # message becomes the pass's skip_reason in the emitted map.
-        raise ScipTypescriptNotInstalled(f"'{scip_typescript_bin}' is not on PATH")
+    resolved = find_program(scip_typescript_bin, repo_root, env, which=which)
     _node, node_refused = resolve_outside("node", repo_root, env, which=which)
     if node_refused is not None:
-        raise ScipTypescriptRefused(node_refused)
+        raise IndexerRefused(node_refused)
     output = cwd / output_name
     argv = [
         resolved, "index", "--cwd", str(repo_root.resolve()),
         "--output", str(output), "--no-progress-bar",
         *[str(project) for project in projects],
     ]
-    # The default launcher is the declared ``analyser_backend`` zone wrapper,
-    # so the self-proof sees the launch; ``runner`` stays the test seam.
-    run = runner if runner is not None else backend_index_scip_typescript
-    try:
-        completed = run(  # nosec B603 — argv is built here from a resolved binary
-            argv, cwd=str(repo_root.resolve()), capture_output=True,
-            timeout=timeout_sec, check=False,
-            env=with_heap_limit(outside_environment(repo_root, env)),
-        )
-    except subprocess.TimeoutExpired as exc:
-        stderr = exc.stderr if isinstance(exc.stderr, bytes) else b""
-        raise ScipTypescriptInvocationFailed(
-            f"scip-typescript index timed out after {timeout_sec:.0f}s on {repo_root}", stderr,
-        ) from exc
-    except OSError as exc:
-        # Gone since the probe, not executable, a bad interpreter line: the
-        # backend is skipped with this reason, not a traceback.
-        raise ScipTypescriptNotInstalled(f"could not launch '{resolved}': {exc}") from exc
-    stderr = completed.stderr or b""
-    if completed.returncode != 0:
-        if _NO_FILES in (completed.stdout or b"") and _STACK_FRAME not in stderr:
-            raise ScipTypescriptNoFiles(f"scip-typescript found no file to index in {repo_root}")
-        stop_if_indexer_ran_out("scip-typescript", completed.returncode, stderr)
-        raise ScipTypescriptInvocationFailed(
-            f"scip-typescript index exited {completed.returncode} on {repo_root}",
-            stderr, returncode=completed.returncode,
-        )
-    if not output.is_file():
-        raise ScipTypescriptNoOutput(
-            f"scip-typescript index exited 0 but wrote no {output}", stderr,
-        )
-    return output.read_bytes()
+    completed = start_indexer(
+        runner if runner is not None else backend_index_scip_typescript, argv,
+        what="scip-typescript index", where=repo_root, timeout_sec=timeout_sec,
+        cwd=str(repo_root.resolve()), capture_output=True,
+        env=with_heap_limit(outside_environment(repo_root, env)),
+    )
+    if (completed.returncode != 0 and _NO_FILES in (completed.stdout or b"")
+            and _STACK_FRAME not in (completed.stderr or b"")):
+        raise NoFilesInProjects(f"scip-typescript found no file to index in {repo_root}")
+    return written_index(completed, output, what="scip-typescript index", where=repo_root)
 
 
 def index_projects(
@@ -275,20 +225,20 @@ def index_projects(
         return b""
     try:
         return do_invoke(repo_root, projects, cwd=cwd)
-    except ScipTypescriptNoFiles:
+    except NoFilesInProjects:
         return b""
-    except (ScipTypescriptInvocationFailed, ScipTypescriptNoOutput) as exc:
+    except (IndexerFailed, IndexerWroteNothing) as exc:
         if len(projects) == 1:
-            log(f"scip-typescript could not index {projects[0]}: {with_output_tail(str(exc), exc.stderr)}")
+            log(f"scip-typescript could not index {projects[0]}: {with_output_tail(str(exc), exc.printed)}")
             return b""
         log(f"scip-typescript failed on the projects together "
-            f"({with_output_tail(str(exc), exc.stderr)}); indexing them one at a time")
+            f"({with_output_tail(str(exc), exc.printed)}); indexing them one at a time")
     parts: List[bytes] = []
     for number, project in enumerate(projects):
         try:
             parts.append(do_invoke(repo_root, [project], cwd=cwd, output_name=f"index-{number}.scip"))
-        except ScipTypescriptNoFiles:
+        except NoFilesInProjects:
             continue
-        except (ScipTypescriptInvocationFailed, ScipTypescriptNoOutput) as exc:
-            log(f"scip-typescript could not index {project}: {with_output_tail(str(exc), exc.stderr)}")
+        except (IndexerFailed, IndexerWroteNothing) as exc:
+            log(f"scip-typescript could not index {project}: {with_output_tail(str(exc), exc.printed)}")
     return b"".join(parts)

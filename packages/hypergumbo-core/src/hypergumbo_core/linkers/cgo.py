@@ -55,6 +55,7 @@ from dataclasses import dataclass, field
 
 from .. import resolved_by
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Symbol, make_pass_id
+from ..type_backends import producers_of
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -229,7 +230,7 @@ def link_cgo(
     requirements=CGO_REQUIREMENTS,
     activation=LinkerActivation(language_pairs=[("go", "c"), ("go", "cpp")]),
     # CNF: anchor (go) AND any-of-impls (c/cpp).
-    depends_on=[["go", "scip_go"], ["c", "cpp"]],
+    depends_on=[producers_of("go"), ["c", "cpp"]],
 )
 def cgo_linker(ctx: LinkerContext) -> LinkerResult:
     """Cgo linker for registry-based dispatch.

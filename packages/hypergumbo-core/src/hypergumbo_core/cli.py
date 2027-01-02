@@ -125,7 +125,8 @@ from types import ModuleType
 from typing import Any, Callable, Dict, List, Optional
 
 from . import cli_arguments, cli_help, cli_parser, commands, run_status
-from .backend_selection import RUST_ANALYZER_ENV_VAR, resolve_rust_analyzer_optin
+from .backend_selection import backend_decision
+from .type_backends import TYPE_BACKENDS
 from .cli_help import print_all_help
 from .cli_parser import _registered_subcommands, build_parser
 from .change_reach import REACHABILITY_EDGE_TYPES as _REACHABILITY_EDGE_TYPES
@@ -772,9 +773,9 @@ def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
     * **The negative arm exists.** ``tree-sitter`` writes an explicit OFF, so
       the opt-out the tool advertises in its own warning ("Disable per run:
       --backend tree-sitter") turns off a backend that
-      ``HYPERGUMBO_RUST_ANALYZER=1`` turned on. For this backend that is a
-      security property, not an ergonomic one: indexing executes the analysed
-      repository's ``build.rs`` and proc macros as the invoking user, so a
+      ``HYPERGUMBO_RUST_ANALYZER=1`` turned on. For a backend whose indexing
+      executes the analysed repository's code as the invoking user that is a
+      security property, not an ergonomic one: a
       user who exported the variable and then deliberately opted out for one
       untrusted repo must not execute its build scripts anyway.
 
@@ -795,51 +796,13 @@ def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
     as every later probe of the run does; ``None`` for a command that names
     none.
     """
-    decision = resolve_rust_analyzer_optin(flag_choice=choice, environ={})
-    if decision is True:
-        _ensure_backend_or_exit("rust-analyzer", repo_root)
-        os.environ[RUST_ANALYZER_ENV_VAR] = "1"
-    elif decision is False:
-        os.environ[RUST_ANALYZER_ENV_VAR] = "0"
-    # The same flag resolves the scip-python backend through its own
-    # vocabulary; `tree-sitter` is an explicit OFF for both, `rust-analyzer`
-    # says nothing about this one (None → untouched). (WI-nanom)
-    from .backend_selection import SCIP_PYTHON_ENV_VAR, resolve_scip_python_optin
-
-    py_decision = resolve_scip_python_optin(flag_choice=choice, environ={})
-    if py_decision is True:
-        _ensure_backend_or_exit("scip-python", repo_root)
-        os.environ[SCIP_PYTHON_ENV_VAR] = "1"
-    elif py_decision is False:
-        os.environ[SCIP_PYTHON_ENV_VAR] = "0"
-    # And the scip-typescript backend, the same way.
-    from .backend_selection import SCIP_TYPESCRIPT_ENV_VAR, resolve_scip_typescript_optin
-
-    ts_decision = resolve_scip_typescript_optin(flag_choice=choice, environ={})
-    if ts_decision is True:
-        _ensure_backend_or_exit("scip-typescript", repo_root)
-        os.environ[SCIP_TYPESCRIPT_ENV_VAR] = "1"
-    elif ts_decision is False:
-        os.environ[SCIP_TYPESCRIPT_ENV_VAR] = "0"
-    # And the scip-go backend, the same way.
-    from .backend_selection import SCIP_GO_ENV_VAR, resolve_scip_go_optin
-
-    go_decision = resolve_scip_go_optin(flag_choice=choice, environ={})
-    if go_decision is True:
-        _ensure_backend_or_exit("scip-go", repo_root)
-        os.environ[SCIP_GO_ENV_VAR] = "1"
-    elif go_decision is False:
-        os.environ[SCIP_GO_ENV_VAR] = "0"
-    # And the scip-java backend. Its indexing runs the project's build, so
-    # the flag is the per-run form of a trust grant, like rust-analyzer's.
-    from .backend_selection import SCIP_JAVA_ENV_VAR, resolve_scip_java_optin
-
-    java_decision = resolve_scip_java_optin(flag_choice=choice, environ={})
-    if java_decision is True:
-        _ensure_backend_or_exit("scip-java", repo_root)
-        os.environ[SCIP_JAVA_ENV_VAR] = "1"
-    elif java_decision is False:
-        os.environ[SCIP_JAVA_ENV_VAR] = "0"
+    for one in TYPE_BACKENDS:
+        # ``rust-analyzer`` says nothing about the others: None, so untouched.
+        decision = backend_decision(one.name, flag_choice=choice, environ={})
+        if decision is True:
+            _ensure_backend_or_exit(one.program, repo_root)
+        if decision is not None:
+            os.environ[one.variable] = "1" if decision else "0"
 
 
 def _ensure_backend_or_exit(backend: str, repo_root: "Path | None" = None) -> None:

@@ -333,8 +333,7 @@ class TestCmdInstallRustAnalyzer:
             "hypergumbo_core.rust_analyzer_install.is_rust_analyzer_available",
             return_value=True,
         ), patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=True,
         ):
             rc = cmd_install_rust_analyzer(args)
@@ -374,8 +373,7 @@ class TestCmdInstallRustAnalyzer:
             "hypergumbo_core.rust_analyzer_install.install_rust_analyzer",
             return_value=True,
         ), patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=True,
         ):
             rc = cmd_install_rust_analyzer(args)
@@ -392,8 +390,7 @@ class TestCmdInstallRustAnalyzer:
             "hypergumbo_core.rust_analyzer_install.install_rust_analyzer",
             return_value=False,
         ), patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=True,
         ):
             rc = cmd_install_rust_analyzer(args)
@@ -416,8 +413,7 @@ class TestCmdInstallRustAnalyzer:
             "hypergumbo_core.rust_analyzer_install.is_rust_analyzer_available",
             return_value=True,
         ), patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=True,
         ):
             rc = cmd_install_rust_analyzer(args)
@@ -441,8 +437,7 @@ class TestCmdInstallRustAnalyzer:
             "hypergumbo_core.rust_analyzer_install.is_rust_analyzer_available",
             return_value=True,
         ), patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=False,
         ):
             rc = cmd_install_rust_analyzer(args)
@@ -462,8 +457,7 @@ class TestCmdInstallRustAnalyzer:
 
         args = Namespace(check=False, quiet=True)
         with patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=False,
         ), patch(
             "hypergumbo_core.rust_analyzer_install.install_rust_analyzer",
@@ -476,38 +470,6 @@ class TestCmdInstallRustAnalyzer:
         err = capsys.readouterr().err
         assert "hypergumbo-lang-rust-analyzer" in err
         assert "hypergumbo install-backend rust-analyzer" in err
-
-
-class TestIsRustAnalyzerIntegrationInstalled:
-    """WI-jinoh / BUG-06: helper that distinguishes the rustup-binary
-    availability check from the Python-wrapper-importability check.
-    """
-
-    def test_returns_true_when_package_importable(self) -> None:
-        from importlib.machinery import ModuleSpec
-        from unittest.mock import patch
-
-        from hypergumbo_core.rust_analyzer_install import (
-            is_rust_analyzer_integration_installed,
-        )
-
-        # Mock find_spec to return a non-None ModuleSpec, simulating an
-        # importable package without depending on the optional integration
-        # package being installed in the test environment (test-core's
-        # isolated CI job has hypergumbo-core only).
-        fake_spec = ModuleSpec("hypergumbo_lang_rust_analyzer", loader=None)
-        with patch("importlib.util.find_spec", return_value=fake_spec):
-            assert is_rust_analyzer_integration_installed() is True
-
-    def test_returns_false_when_package_missing(self) -> None:
-        from unittest.mock import patch
-
-        from hypergumbo_core.rust_analyzer_install import (
-            is_rust_analyzer_integration_installed,
-        )
-
-        with patch("importlib.util.find_spec", return_value=None):
-            assert is_rust_analyzer_integration_installed() is False
 
 
 class TestCmdUninstallRustAnalyzer:

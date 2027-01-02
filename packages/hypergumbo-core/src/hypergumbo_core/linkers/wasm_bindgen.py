@@ -64,6 +64,7 @@ from .registry import (
 )
 from ._text_filters import js_ts_language_from_path, read_masked_source
 from ..pass_silence import silence_reason_for_candidates
+from ..type_backends import producers_of
 
 PASS_ID = make_pass_id("wasm-bindgen-linker")
 
@@ -554,8 +555,7 @@ WASM_BINDGEN_REQUIREMENTS = [
     ),
     # CNF: javascript (JS/TS share the analyzer pass id) AND rust — both
     # required for wasm-bindgen's import ↔ #[wasm_bindgen] bridge.
-    # WI-juzig: rust has two producers (tree-sitter ``rust``, SCIP ``rust_analyzer``).
-    depends_on=[["javascript", "scip_typescript"], ["rust", "rust_analyzer"]],
+    depends_on=[producers_of("javascript"), producers_of("rust")],
 )
 def wasm_bindgen_linker(ctx: LinkerContext) -> LinkerResult:
     """wasm_bindgen linker for registry-based dispatch.

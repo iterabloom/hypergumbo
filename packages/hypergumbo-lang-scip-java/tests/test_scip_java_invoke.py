@@ -17,17 +17,19 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
+from hypergumbo_core.backend_runner import (
+    IndexerFailed,
+    IndexerMissing,
+    IndexerRefused,
+    IndexerWroteNothing,
+    NothingToBuild,
+)
 from hypergumbo_core.memory_headroom import MemoryPressureError
 from hypergumbo_lang_scip_java.invoke import (
     GRADLE,
     GRADLE_ARGUMENTS,
     MAVEN,
     MAVEN_ARGUMENTS,
-    ScipJavaInvocationFailed,
-    ScipJavaNoBuild,
-    ScipJavaNoOutput,
-    ScipJavaNotInstalled,
-    ScipJavaRefused,
     build_arguments,
     build_tool_of,
     maven_proxy_settings,
@@ -116,7 +118,7 @@ class TestWhichBuild:
         repo = _repo(tmp_path)
         (repo / "sub").mkdir()
         (repo / "sub" / "pom.xml").write_text("")  # not at the root
-        with pytest.raises(ScipJavaNoBuild, match="no pom\\.xml"):
+        with pytest.raises(NothingToBuild, match="no pom\\.xml"):
             build_tool_of(repo)
 
 
@@ -153,14 +155,14 @@ class TestTheGoals:
 class TestTheLaunch:
     def test_an_absent_launcher_runs_nothing(self, tmp_path: Path) -> None:
         fake = _Fake()
-        with pytest.raises(ScipJavaNotInstalled, match="'scip-java' is not on PATH"):
+        with pytest.raises(IndexerMissing, match="'scip-java' is not on PATH"):
             run_scip_java_index(_repo(tmp_path, "pom.xml"), scratch=tmp_path, log=print,
                                 environ={}, which=lambda n, **_: None, runner=fake)
         assert fake.calls == []
 
     def test_no_build_runs_nothing(self, tmp_path: Path) -> None:
         fake = _Fake()
-        with pytest.raises(ScipJavaNoBuild):
+        with pytest.raises(NothingToBuild):
             _run(tmp_path, _repo(tmp_path), fake)
         assert fake.calls == []
 
@@ -197,11 +199,11 @@ class TestTheLaunch:
         assert "line 39" in logged[0] and "line 14\n" not in logged[0] and "line 15" in logged[0]
 
     def test_a_build_that_fails_with_no_index_raises_with_its_last_lines(self, tmp_path: Path) -> None:
-        with pytest.raises(ScipJavaInvocationFailed) as info:
+        with pytest.raises(IndexerFailed) as info:
             _run(tmp_path, _repo(tmp_path, "pom.xml"),
                  _Fake(index=None, returncode=1, output=b"[ERROR] BUILD FAILURE"))
-        assert info.value.returncode == 1 and info.value.output == b"[ERROR] BUILD FAILURE"
-        assert "exited 1" in str(info.value) and "BUILD FAILURE" in str(info.value)
+        assert info.value.returncode == 1
+        assert "exited 1" in str(info.value) and "[ERROR] BUILD FAILURE" in str(info.value)
 
     def test_out_of_memory_stops_the_run_shards_or_not(self, tmp_path: Path) -> None:
         with pytest.raises(MemoryPressureError, match="scip-java"):
@@ -211,7 +213,7 @@ class TestTheLaunch:
     def test_a_failed_build_without_shards_runs_nothing_more(self, tmp_path: Path) -> None:
         """The control for the aggregation tests below: no shard, no second call."""
         fake = _Fake(index=None, returncode=1)
-        with pytest.raises(ScipJavaInvocationFailed):
+        with pytest.raises(IndexerFailed):
             _run(tmp_path, _repo(tmp_path, "build.gradle"), fake)
         assert len(fake.calls) == 1
 
@@ -234,22 +236,21 @@ class TestTheLaunch:
     def test_an_aggregation_that_writes_nothing_raises_the_build_failure(
         self, tmp_path: Path,
     ) -> None:
-        with pytest.raises(ScipJavaInvocationFailed, match="exited 1") as info:
+        with pytest.raises(IndexerFailed, match="exited 1") as info:
             _run(tmp_path, _repo(tmp_path, "build.gradle"), _Shards(aggregate_writes=None))
-        assert info.value.output == b"TASK FAILED"
+        assert "TASK FAILED" in str(info.value)
 
     def test_an_aggregation_that_times_out_raises_the_build_failure(self, tmp_path: Path) -> None:
-        with pytest.raises(ScipJavaInvocationFailed, match="exited 1"):
+        with pytest.raises(IndexerFailed, match="exited 1"):
             _run(tmp_path, _repo(tmp_path, "build.gradle"), _Shards(aggregate_writes=None, hangs=True))
 
     def test_exit_zero_with_no_index_raises(self, tmp_path: Path) -> None:
-        with pytest.raises(ScipJavaNoOutput) as info:
+        with pytest.raises(IndexerWroteNothing) as info:
             _run(tmp_path, _repo(tmp_path, "pom.xml"), _Fake(index=None, output=b"ok"))
-        assert info.value.output == b"ok"
         assert str(info.value).endswith("; the build's last lines:\nok")
 
     def test_exit_zero_with_no_index_and_no_output_says_no_more(self, tmp_path: Path) -> None:
-        with pytest.raises(ScipJavaNoOutput) as info:
+        with pytest.raises(IndexerWroteNothing) as info:
             _run(tmp_path, _repo(tmp_path, "pom.xml"), _Fake(index=None, output=b""))
         assert "last lines" not in str(info.value)
 
@@ -258,7 +259,7 @@ class TestTheLaunch:
         def gone(argv: List[str], **kwargs: Any) -> _Completed:
             raise FileNotFoundError(2, "No such file or directory", argv[0])
 
-        with pytest.raises(ScipJavaNotInstalled, match="could not launch") as info:
+        with pytest.raises(IndexerMissing, match="could not launch") as info:
             _run(tmp_path, _repo(tmp_path, "pom.xml"), gone)
         assert "No such file or directory" in str(info.value)
 
@@ -271,7 +272,7 @@ class TestTheLaunch:
                     raise FileNotFoundError(2, "No such file or directory", argv[0])
                 return super().__call__(argv, **kwargs)
 
-        with pytest.raises(ScipJavaInvocationFailed, match="exited 1"):
+        with pytest.raises(IndexerFailed, match="exited 1"):
             _run(tmp_path, _repo(tmp_path, "build.gradle"), _Gone(aggregate_writes=None))
 
     @pytest.mark.parametrize("captured,expected", [(b"partial", b"partial"), (None, b"")])
@@ -281,12 +282,9 @@ class TestTheLaunch:
         def hangs(argv: List[str], **kwargs: Any) -> _Completed:
             raise subprocess.TimeoutExpired(argv, kwargs["timeout"], output=captured)
 
-        with pytest.raises(ScipJavaInvocationFailed, match="timed out after 1800s") as info:
+        with pytest.raises(IndexerFailed, match="timed out after 1800s") as info:
             _run(tmp_path, _repo(tmp_path, "pom.xml"), hangs)
-        assert info.value.output == expected and info.value.returncode is None
-        # what the build printed before it was stopped is in the message, when it printed
-        assert ("; the build's last lines:\npartial" in str(info.value)) is bool(expected)
-        assert ("last lines" in str(info.value)) is bool(expected)
+        assert info.value.printed == expected and info.value.returncode is None
 
     def test_the_defaults_are_the_process_environment_and_the_zone_wrapper(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -305,7 +303,7 @@ class TestTheLaunch:
 
 
 _NAME = "scip-java"
-_REFUSED = ScipJavaRefused
+_REFUSED = IndexerRefused
 
 
 def _REPO_SETUP(repo: Path) -> None:

@@ -148,6 +148,7 @@ class Cut:
 
 _EXTRAS_INSTALL = ("hypergumbo_core.commands.extras:_install_grammars", "hypergumbo_core.gitleaks:install_gitleaks")
 _EXTRAS_UNINSTALL = ("hypergumbo_core.commands.extras:_uninstall_grammars", "hypergumbo_core.gitleaks:uninstall_gitleaks")
+_BACKEND_INSTALLERS = ("_install_rust", "_install_python", "_install_typescript", "_install_go", "_install_java")
 
 #: Judged over-reaches. Each was contradicted by a traced run (the cron re-checks
 #: that) and is a runtime condition the graph cannot read.
@@ -167,7 +168,7 @@ CUTS: tuple[Cut, ...] = (
     Cut(("<main>",), "hypergumbo_core.cli:_dispatch", "hypergumbo_core.backend_consent:settle_code_running_backends",
         "asked only before a command in _commands_that_analyse(); test_backend_consent_cli derives that set",
         except_=tuple(sorted(ANALYSIS))),
-    Cut(("<main>",), "hypergumbo_core.backend_selection:_resolve_preference_optin",
+    Cut(("<main>",), "hypergumbo_core.backend_selection:backend_decision",
         "hypergumbo_core.backend_selection:_config_tier",
         "the config tiers are read only with a repo_root, and main's --backend pre-scan passes none"),
     Cut(("cache-status",), "hypergumbo_core.commands.cache_housekeeping:_maybe_evict_cache", "hypergumbo_core.commands.cache_housekeeping:_archive_entry",
@@ -183,6 +184,15 @@ CUTS: tuple[Cut, ...] = (
     Cut(("*",), "hypergumbo_core.commands.survey:run_survey", "hypergumbo_core.safety_zones:user_out_open_json_dump_gzip",
         "gzip_output is set only by survey's --gzip; every other caller of run_survey leaves it False",
         except_=("survey",)),
+    *(Cut(("*",), "hypergumbo_core.type_backends:TYPE_BACKENDS", f"hypergumbo_core.type_backends:{dst}",
+          "a description NAMES its installer; backend_install.install_backend calls it",
+          except_=("add-extras", "install-backend"))
+      for dst in _BACKEND_INSTALLERS),
+    *(Cut(("*",), "hypergumbo_core.type_backends:TYPE_BACKENDS", f"hypergumbo_core.type_backends:{dst}",
+          "a description NAMES how a repository's own build is found and fingerprinted; its callers are "
+          "the question before an analysis and, for the fingerprint, trust-backend",
+          except_=(*also, *sorted(ANALYSIS)))
+      for dst, also in (("_rust_found", ()), ("_jvm_build_found", ()), ("_jvm_build_digest", ("trust-backend",)))),
     Cut(("*",), "hypergumbo_core.memory_reservations:released_at_the_end", "hypergumbo_core.memory_reservations:_released",
         "importing a module that holds a decorated function applies the decorator and calls nothing it wraps; "
         "what a run holds is given back by the analysing commands",

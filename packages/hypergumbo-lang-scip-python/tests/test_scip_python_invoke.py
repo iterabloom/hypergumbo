@@ -13,12 +13,14 @@ from typing import Dict, List, Optional
 
 import pytest
 
+from hypergumbo_core.backend_runner import (
+    IndexerFailed,
+    IndexerMissing,
+    IndexerRefused,
+    IndexerWroteNothing,
+)
 from hypergumbo_core.memory_headroom import MemoryPressureError
 from hypergumbo_lang_scip_python.invoke import (
-    ScipPythonInvocationFailed,
-    ScipPythonNoOutput,
-    ScipPythonNotInstalled,
-    ScipPythonRefused,
     run_scip_python_index,
     settle_python,
 )
@@ -36,7 +38,7 @@ def _found(name: str, **_: object) -> Optional[str]:
 
 
 def test_missing_binary_raises_not_installed(tmp_path: Path) -> None:
-    with pytest.raises(ScipPythonNotInstalled, match=r"'scip-python' is not on PATH$"):
+    with pytest.raises(IndexerMissing, match=r"'scip-python' is not on PATH$"):
         run_scip_python_index(tmp_path, cwd=tmp_path, which=lambda n, **_: None)
 
 
@@ -64,23 +66,23 @@ def test_a_successful_run_returns_the_index_bytes_and_the_argv_is_pinned(tmp_pat
 
 
 def test_non_zero_exit_carries_stderr_and_code(tmp_path: Path) -> None:
-    with pytest.raises(ScipPythonInvocationFailed) as excinfo:
+    with pytest.raises(IndexerFailed) as excinfo:
         run_scip_python_index(tmp_path, cwd=tmp_path, which=_found,
                               runner=lambda argv, **kw: _Completed(returncode=3, stderr=b"boom"))
-    assert excinfo.value.returncode == 3 and excinfo.value.stderr == b"boom"
+    assert excinfo.value.returncode == 3 and excinfo.value.printed == b"boom"
 
 
 def test_a_timeout_is_an_invocation_failure(tmp_path: Path) -> None:
     def runner(argv, **kw):
         raise subprocess.TimeoutExpired(argv, 1.0, stderr=b"slow")
 
-    with pytest.raises(ScipPythonInvocationFailed, match="timed out") as excinfo:
+    with pytest.raises(IndexerFailed, match="timed out") as excinfo:
         run_scip_python_index(tmp_path, cwd=tmp_path, which=_found, runner=runner, timeout_sec=1.0)
-    assert excinfo.value.returncode is None and excinfo.value.stderr == b"slow"
+    assert excinfo.value.returncode is None and excinfo.value.printed == b"slow"
 
 
 def test_exit_zero_without_an_index_is_no_output(tmp_path: Path) -> None:
-    with pytest.raises(ScipPythonNoOutput, match="wrote no"):
+    with pytest.raises(IndexerWroteNothing, match="wrote no"):
         run_scip_python_index(tmp_path, cwd=tmp_path, which=_found, runner=lambda argv, **kw: _Completed())
 
 
@@ -93,7 +95,7 @@ def test_out_of_memory_stops_the_run_and_names_the_remedy(tmp_path: Path) -> Non
     with pytest.raises(MemoryPressureError, match="NODE_OPTIONS=--max-old-space-size"):
         run_scip_python_index(tmp_path, cwd=tmp_path, which=_found,
                               runner=lambda argv, **kw: _Completed(returncode=134, stderr=oom))
-    with pytest.raises(ScipPythonInvocationFailed) as other:
+    with pytest.raises(IndexerFailed) as other:
         run_scip_python_index(tmp_path, cwd=tmp_path, which=_found,
                               runner=lambda argv, **kw: _Completed(returncode=1, stderr=b"boom"))
     assert "NODE_OPTIONS" not in str(other.value)
@@ -118,7 +120,7 @@ def test_with_no_runner_the_launch_goes_through_the_analyser_backend_zone(
 
 
 _NAME = "scip-python"
-_REFUSED = ScipPythonRefused
+_REFUSED = IndexerRefused
 
 
 def _REPO_SETUP(repo: Path) -> None:
@@ -350,10 +352,10 @@ def test_a_launch_that_fails_after_the_probe_is_not_installed(tmp_path: Path) ->
     def runner(argv, **kw):
         raise PermissionError(13, "Permission denied", argv[0])
 
-    with pytest.raises(ScipPythonNotInstalled, match="could not launch") as excinfo:
+    with pytest.raises(IndexerMissing, match="could not launch") as excinfo:
         run_scip_python_index(tmp_path, cwd=tmp_path, which=_found, runner=runner)
     assert "Permission denied" in str(excinfo.value)
-    assert not isinstance(excinfo.value, ScipPythonRefused)
+    assert not isinstance(excinfo.value, IndexerRefused)
 
 
 def test_a_failure_to_settle_the_interpreter_is_not_called_a_failed_launch(
@@ -370,4 +372,4 @@ def test_a_failure_to_settle_the_interpreter_is_not_called_a_failed_launch(
     with pytest.raises(OSError, match="no interpreter to ask") as excinfo:
         run_scip_python_index(tmp_path, cwd=tmp_path, which=_found,
                               runner=lambda argv, **kw: ran.append(argv))
-    assert not isinstance(excinfo.value, ScipPythonNotInstalled) and ran == []
+    assert not isinstance(excinfo.value, IndexerMissing) and ran == []

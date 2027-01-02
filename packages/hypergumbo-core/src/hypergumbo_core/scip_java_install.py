@@ -20,22 +20,17 @@ a resource the Kotlin indexer loads, and every Kotlin module then fails
 (``Unable to find extension point configuration
 extensions/compiler-cli-root.xml``), measured on 0.14.2.
 
-Two probes, the same two the other backends have:
-
-* :func:`is_scip_java_available`: the launcher resolves on ``PATH`` and
-  answers ``--version``, through the ``repo_inspection`` zone's probe
-  wrapper. It reads nothing and builds nothing. (The 0.14.2 launcher prints
-  ``0.0.0-SNAPSHOT`` as its version: the answer proves the JVM starts, not
-  which release it is.)
-* :func:`is_scip_java_integration_installed`: the Python wrapper package
-  imports, so ``--backend scip-java`` cannot silently do nothing.
+:func:`is_scip_java_available` is its probe: the launcher resolves on
+``PATH`` and answers ``--version``, through the ``repo_inspection`` zone's
+probe wrapper. It reads nothing and builds nothing. (The 0.14.2 launcher
+prints ``0.0.0-SNAPSHOT`` as its version: the answer proves the JVM starts,
+not which release it is.)
 
 The pinned version is the one the recorded fixtures were produced with
 (ADR-0057 §12).
 """
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
@@ -51,8 +46,6 @@ SCIP_JAVA_ARTIFACT = "org.scip-code:scip-java"
 SCIP_JAVA_MAIN_CLASS = "org.scip_code.scip_java.ScipJava"
 #: The version the recorded fixtures were produced with.
 SCIP_JAVA_PINNED_VERSION = "0.14.2"
-#: The Python integration package's import name.
-SCIP_JAVA_INTEGRATION_MODULE = "hypergumbo_lang_scip_java"
 
 
 def is_scip_java_available(
@@ -71,11 +64,3 @@ def is_scip_java_available(
         SCIP_JAVA_BINARY, timeout=60.0, repo_root=repo_root, environ=environ,
         which=which, runner=runner,
     ) is None
-
-
-def is_scip_java_integration_installed(
-    *, find_spec: Optional[Callable[[str], Any]] = None,
-) -> bool:
-    """True when ``hypergumbo_lang_scip_java`` is importable (no import performed)."""
-    lookup = find_spec if find_spec is not None else importlib.util.find_spec
-    return lookup(SCIP_JAVA_INTEGRATION_MODULE) is not None

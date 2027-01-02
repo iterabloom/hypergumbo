@@ -84,6 +84,7 @@ from .scip_typescript_install import (
     SCIP_TYPESCRIPT_NPM_PACKAGE,
     SCIP_TYPESCRIPT_PINNED_VERSION,
 )
+from .type_backends import type_backend
 
 #: The nvm release the Node.js steps pin (its README's install one-liner).
 NVM_VERSION = "v0.41.0"
@@ -383,10 +384,4 @@ def scip_java_install_steps(
 
 def steps_by_hand(backend: str) -> str:
     """The steps for ``backend``, by its ``--backend`` name."""
-    return {
-        "scip-python": scip_python_install_steps,
-        "scip-typescript": scip_typescript_install_steps,
-        "scip-go": scip_go_install_steps,
-        "scip-java": scip_java_install_steps,
-        "rust-analyzer": rust_analyzer_install_steps,
-    }[backend]()
+    return type_backend(backend).steps()

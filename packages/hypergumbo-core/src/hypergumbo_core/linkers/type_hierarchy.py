@@ -78,6 +78,7 @@ from dataclasses import dataclass
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Collection
 
+from ..backend_selection import BACKEND_NAMES
 from ..edge_types import (
     DISPATCH_ROLE_CONCRETE,
     inheritance_dispatch_role,
@@ -1143,10 +1144,11 @@ def _requirement_default_edges(ctx: LinkerContext, run: AnalysisRun) -> list[Edg
     # it with the registry gate's classifier found it (WI-nakur).
     depends_on=[
         [
-            "inheritance-linker", "blade", "dart", "elixir", "haskell", "java",
-            "javascript", "kotlin", "python", "ruby", "rust", "rust_analyzer",
-            "scip_go", "scip_java", "scip_python", "scip_typescript", "twig", "vhdl",
-            "webidl",
+            "inheritance-linker",
+            *sorted([
+                "blade", "dart", "elixir", "haskell", "java", "javascript", "kotlin",
+                "python", "ruby", "rust", "twig", "vhdl", "webidl", *BACKEND_NAMES,
+            ]),
         ],
     ],
 )

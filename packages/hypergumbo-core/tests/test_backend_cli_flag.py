@@ -67,8 +67,7 @@ class TestMainStripping:
         # BUG-06; the second covers the broken-rustup-proxy class fixed
         # in the post-v5.0.0 smoke-test patch.
         with patch("hypergumbo_core.cli.cmd_cache_status", return_value=0), patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=True,
         ), patch(
             "hypergumbo_core.rust_analyzer_install.is_rust_analyzer_available",
@@ -97,8 +96,7 @@ class TestMainStripping:
     def test_backend_flag_in_post_subcommand_position(self) -> None:
         """`hypergumbo cache-status --backend rust-analyzer --quiet` works too."""
         with patch("hypergumbo_core.cli.cmd_cache_status", return_value=0), patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=True,
         ), patch(
             "hypergumbo_core.rust_analyzer_install.is_rust_analyzer_available",
@@ -113,8 +111,7 @@ class TestMainStripping:
     def test_backend_equals_form_supported(self) -> None:
         """argparse-style --backend=rust-analyzer is also stripped."""
         with patch("hypergumbo_core.cli.cmd_cache_status", return_value=0), patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=True,
         ), patch(
             "hypergumbo_core.rust_analyzer_install.is_rust_analyzer_available",
@@ -230,8 +227,7 @@ class TestBackendIntegrationGate:
         self, capsys: pytest.CaptureFixture[str],
     ) -> None:
         with patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=False,
         ):
             with pytest.raises(SystemExit) as exc_info:
@@ -249,8 +245,7 @@ class TestBackendIntegrationGate:
     ) -> None:
         """--backend=rust-analyzer form also gates."""
         with patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=False,
         ):
             with pytest.raises(SystemExit) as exc_info:
@@ -261,8 +256,7 @@ class TestBackendIntegrationGate:
     def test_backend_tree_sitter_does_not_check_integration(self) -> None:
         """--backend tree-sitter never touches the integration gate."""
         with patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=False,
         ):
             with patch("hypergumbo_core.cli.cmd_cache_status", return_value=0):
@@ -285,8 +279,7 @@ class TestBackendBinaryGate:
     ) -> None:
         """Integration package present, binary smoke-test fails → exit 2."""
         with patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=True,
         ), patch(
             "hypergumbo_core.rust_analyzer_install.is_rust_analyzer_available",
@@ -307,8 +300,7 @@ class TestBackendBinaryGate:
     ) -> None:
         """--backend=rust-analyzer form also checks the binary smoke-test."""
         with patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=True,
         ), patch(
             "hypergumbo_core.rust_analyzer_install.is_rust_analyzer_available",
@@ -330,8 +322,7 @@ class TestBackendBinaryGate:
         runs without error.
         """
         with patch(
-            "hypergumbo_core.rust_analyzer_install."
-            "is_rust_analyzer_integration_installed",
+            "hypergumbo_core.type_backends.TypeBackend.has_package",
             return_value=True,
         ), patch(
             "hypergumbo_core.rust_analyzer_install.is_rust_analyzer_available",
@@ -380,8 +371,7 @@ class TestTheAdvertisedOptOutActuallyOptsOut:
             with patch(
                 "hypergumbo_core.cli.cmd_cache_status", return_value=0,
             ), patch(
-                "hypergumbo_core.rust_analyzer_install."
-                "is_rust_analyzer_integration_installed",
+                "hypergumbo_core.type_backends.TypeBackend.has_package",
                 return_value=True,
             ), patch(
                 "hypergumbo_core.rust_analyzer_install."
@@ -432,7 +422,7 @@ class TestTheScipPythonArmOfTheFlag:
         assert build_parser().parse_args(["--backend", "scip-python", "cache-status"]).backend == "scip-python"
 
     def test_a_missing_package_exits_two_saying_how_to_set_it_up(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with patch("hypergumbo_core.scip_python_install.is_scip_python_integration_installed", return_value=False):
+        with patch("hypergumbo_core.type_backends.TypeBackend.has_package", return_value=False):
             with pytest.raises(SystemExit) as exc_info:
                 main(["--backend", "scip-python", "cache-status", "--quiet"])
         assert exc_info.value.code == 2
@@ -441,7 +431,7 @@ class TestTheScipPythonArmOfTheFlag:
         assert "hypergumbo install-backend scip-python" in err and "pipx" not in err
 
     def test_a_missing_binary_exits_two_the_same_way(self, capsys: pytest.CaptureFixture[str]) -> None:
-        with patch("hypergumbo_core.scip_python_install.is_scip_python_integration_installed", return_value=True), \
+        with patch("hypergumbo_core.type_backends.TypeBackend.has_package", return_value=True), \
              patch("hypergumbo_core.scip_python_install.is_scip_python_available", return_value=False):
             with pytest.raises(SystemExit) as exc_info:
                 main(["--backend", "scip-python", "cache-status", "--quiet"])
@@ -452,7 +442,7 @@ class TestTheScipPythonArmOfTheFlag:
         assert "leave out --backend scip-python: hypergumbo then reads Python" in err
 
     def test_present_and_available_sets_the_transport(self) -> None:
-        with patch("hypergumbo_core.scip_python_install.is_scip_python_integration_installed", return_value=True), \
+        with patch("hypergumbo_core.type_backends.TypeBackend.has_package", return_value=True), \
              patch("hypergumbo_core.scip_python_install.is_scip_python_available", return_value=True), \
              patch("hypergumbo_core.cli.cmd_cache_status", return_value=0):
             rc = main(["--backend", "scip-python", "cache-status", "--quiet"])
@@ -467,7 +457,7 @@ class TestTheScipPythonArmOfTheFlag:
         assert os.environ.get(ENV_VAR) == "0" and os.environ.get(PY_ENV_VAR) == "0"
 
     def test_the_rust_flag_leaves_the_python_backend_alone(self) -> None:
-        with patch("hypergumbo_core.rust_analyzer_install.is_rust_analyzer_integration_installed", return_value=True), \
+        with patch("hypergumbo_core.type_backends.TypeBackend.has_package", return_value=True), \
              patch("hypergumbo_core.rust_analyzer_install.is_rust_analyzer_available", return_value=True), \
              patch("hypergumbo_core.cli.cmd_cache_status", return_value=0):
             main(["--backend", "rust-analyzer", "cache-status", "--quiet"])

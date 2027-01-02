@@ -30,17 +30,10 @@ from unittest.mock import patch
 
 import pytest
 
-from hypergumbo_core.backend_selection import (
-    RUST_ANALYZER_ENV_VAR,
-    SCIP_GO_ENV_VAR,
-    SCIP_JAVA_ENV_VAR,
-    SCIP_PYTHON_ENV_VAR,
-    SCIP_TYPESCRIPT_ENV_VAR,
-)
 from hypergumbo_core.cli import main
 
-_SET_HERE = ("HG_PACKAGE_LEAK_PROBE_SET", RUST_ANALYZER_ENV_VAR, SCIP_PYTHON_ENV_VAR,
-             SCIP_TYPESCRIPT_ENV_VAR, SCIP_GO_ENV_VAR, SCIP_JAVA_ENV_VAR)
+_SET_HERE = ("HG_PACKAGE_LEAK_PROBE_SET", "HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON",
+             "HYPERGUMBO_SCIP_TYPESCRIPT", "HYPERGUMBO_SCIP_GO", "HYPERGUMBO_SCIP_JAVA")
 
 
 @pytest.fixture(scope="module")
@@ -63,9 +56,9 @@ def test_the_backend_flag_called_in_process() -> None:
     backend, for the rest of the process."""
     with patch("hypergumbo_core.cli.cmd_cache_status", return_value=0):
         assert main(["--backend", "tree-sitter", "cache-status", "--quiet"]) == 0
-    assert os.environ.get(SCIP_TYPESCRIPT_ENV_VAR) == "0"
-    assert os.environ.get(SCIP_JAVA_ENV_VAR) == "0"
-    assert os.environ.get(SCIP_GO_ENV_VAR) == "0"
+    assert os.environ.get("HYPERGUMBO_SCIP_TYPESCRIPT") == "0"
+    assert os.environ.get("HYPERGUMBO_SCIP_JAVA") == "0"
+    assert os.environ.get("HYPERGUMBO_SCIP_GO") == "0"
 
 
 def test_the_fixture_is_this_packages_own() -> None:
@@ -79,8 +72,8 @@ def test_the_fixture_is_this_packages_own() -> None:
 def test_the_scip_typescript_backend_is_off_unless_a_test_asks() -> None:
     """The conftest pins the default-on backend off, so no test's result
     depends on whether this machine has the binary."""
-    assert os.environ.get(SCIP_TYPESCRIPT_ENV_VAR) == "0"
+    assert os.environ.get("HYPERGUMBO_SCIP_TYPESCRIPT") == "0"
 
 
 def test_the_scip_go_backend_is_off_unless_a_test_asks() -> None:
-    assert os.environ.get(SCIP_GO_ENV_VAR) == "0"
+    assert os.environ.get("HYPERGUMBO_SCIP_GO") == "0"

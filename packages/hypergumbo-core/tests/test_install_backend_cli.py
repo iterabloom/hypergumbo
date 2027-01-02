@@ -140,7 +140,7 @@ def test_remove_extras_leaves_what_the_user_installed(installer: Installer, monk
     monkeypatch.setattr(backend_install, "remove_backend", lambda name: removed.append(name) or name == "scip-python")
     monkeypatch.setattr(cli, "uninstall_rust_analyzer", lambda quiet: removed.append("rustup") or True)
     assert cli.main(["remove-extras", "--skip", OTHERS]) == 0
-    assert removed == ["scip-python", "scip-java", "rust-analyzer", "rustup"]
+    assert removed == ["rust-analyzer", "rustup", "scip-python", "scip-java"]
     assert "scip-java was not installed by hypergumbo, so it stays." in capsys.readouterr().out
 
 

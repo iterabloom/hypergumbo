@@ -54,13 +54,6 @@ from typing import Any
 
 import pytest
 
-from hypergumbo_core.backend_selection import (
-    RUST_ANALYZER_ENV_VAR,
-    SCIP_JAVA_ENV_VAR,
-    SCIP_PYTHON_ENV_VAR,
-    SCIP_GO_ENV_VAR,
-    SCIP_TYPESCRIPT_ENV_VAR,
-)
 from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_core.spec_validator import _WIRED_CHECKS
 from hypergumbo_core.runtime_coherence import (
@@ -224,8 +217,8 @@ def _backends_off(monkeypatch: pytest.MonkeyPatch) -> None:
     decision, and the environment tier outranks the config tiers and the
     trust store (``backend_selection._resolve_env_tier``).
     """
-    for variable in (SCIP_TYPESCRIPT_ENV_VAR, SCIP_PYTHON_ENV_VAR, RUST_ANALYZER_ENV_VAR,
-                     SCIP_JAVA_ENV_VAR, SCIP_GO_ENV_VAR):
+    for variable in ("HYPERGUMBO_SCIP_TYPESCRIPT", "HYPERGUMBO_SCIP_PYTHON", "HYPERGUMBO_RUST_ANALYZER",
+                     "HYPERGUMBO_SCIP_JAVA", "HYPERGUMBO_SCIP_GO"):
         monkeypatch.setenv(variable, "0")
 
 
@@ -247,10 +240,9 @@ def test_every_backend_environment_variable_reads_off_here() -> None:
     names, so a backend added there cannot run in this ratchet unasked."""
     import os
 
-    from hypergumbo_core import backend_selection
+    from hypergumbo_core.type_backends import TYPE_BACKENDS
 
-    variables = {value for name, value in vars(backend_selection).items()
-                 if name.endswith("_ENV_VAR")}
+    variables = {one.variable for one in TYPE_BACKENDS}
     assert len(variables) >= 5, "reach: the backends' variables are found"
     assert {variable: os.environ.get(variable) for variable in variables} == dict.fromkeys(
         variables, "0")

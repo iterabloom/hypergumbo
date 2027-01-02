@@ -483,8 +483,6 @@ EXEMPT: dict[str, str] = {
     _MAIN + "rust.py::RustAnalyzer.in_tree_crates": _per_run("reset when a run starts"),
     _MAIN + "scala.py::ScalaAnalyzer._project_package_readings":
         _per_run("reset when a run starts"),
-    "packages/hypergumbo-lang-rust-analyzer/src/hypergumbo_lang_rust_analyzer/"
-    "graceful_degrade.py::_reset_logged_fallback_for_tests": _CLEARS,
     _TRACKER + "preview.py::clear_cache": _CLEARS,
     _TRACKER + "preview.py::render_svg_preview":
         ("keyed by an absolute file path and its mtime, so an entry is shared only by "

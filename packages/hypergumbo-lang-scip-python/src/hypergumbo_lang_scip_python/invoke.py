@@ -24,7 +24,7 @@ strings identical from one commit to the next.
 :func:`run_scip_python_index` confirms the binary resolves OUTSIDE the
 project (``hypergumbo_core.tool_path.resolve_outside``: no relative
 ``PATH`` entry, no entry inside the project, and an answer that resolves
-inside it is refused with :class:`ScipPythonRefused`), runs it with the
+inside it is refused with :class:`~.backend_runner.IndexerRefused`), runs it with the
 environment whose ``PATH`` has those entries removed (so the ``node``,
 ``pip`` and ``python`` it starts are not found inside the project either,
 save in the virtual environment the user activated, below), and with
@@ -73,11 +73,11 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
-import subprocess  # nosec B404 — required for the scip-python invocation
+import subprocess  # nosec B404 - its exception types; the launches are zone wrappers
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional
 
-from hypergumbo_core.memory_headroom import stop_if_indexer_ran_out
+from hypergumbo_core.backend_runner import find_program, start_indexer, written_index
 from hypergumbo_core.node_memory import with_heap_limit
 from hypergumbo_core.safety_zones import (
     backend_index_scip_python,
@@ -86,36 +86,7 @@ from hypergumbo_core.safety_zones import (
     tmp_artifact_write,
 )
 from hypergumbo_core.scip_python_install import SCIP_PYTHON_BINARY
-from hypergumbo_core.tool_path import Which, neutral_directory, outside_environment, resolve_outside
-
-
-class ScipPythonError(Exception):
-    """Base class for :func:`run_scip_python_index` failures."""
-
-
-class ScipPythonNotInstalled(ScipPythonError):
-    """The ``scip-python`` binary is not resolvable."""
-
-
-class ScipPythonRefused(ScipPythonNotInstalled):
-    """The binary resolves inside the analysed project; the message says where."""
-
-
-class ScipPythonInvocationFailed(ScipPythonError):
-    """The binary ran but exited non-zero or timed out; carries stderr and the exit code."""
-
-    def __init__(self, message: str, stderr: bytes, *, returncode: Optional[int] = None) -> None:
-        super().__init__(message)
-        self.stderr = stderr
-        self.returncode = returncode
-
-
-class ScipPythonNoOutput(ScipPythonError):
-    """The invocation exited 0 but wrote no index."""
-
-    def __init__(self, message: str, stderr: bytes) -> None:
-        super().__init__(message)
-        self.stderr = stderr
+from hypergumbo_core.tool_path import Which, neutral_directory, outside_environment
 
 
 def index_environment(project: Path, environ: Mapping[str, str]) -> Dict[str, str]:
@@ -194,13 +165,7 @@ def run_scip_python_index(
     fails visibly rather than hanging the pipeline.
     """
     env = os.environ if environ is None else environ
-    resolved, refused = resolve_outside(scip_python_bin, project, env, which=which)
-    if refused is not None:
-        raise ScipPythonRefused(refused)
-    if resolved is None:
-        # The install steps live in the analyzer's warning, not here: this
-        # message becomes the pass's skip_reason in the emitted map.
-        raise ScipPythonNotInstalled(f"'{scip_python_bin}' is not on PATH")
+    resolved = find_program(scip_python_bin, project, env, which=which)
     output = cwd / "index.scip"
     argv = [
         resolved, "index", "--cwd", str(project),
@@ -208,36 +173,12 @@ def run_scip_python_index(
         "--project-version", "0",
         "--output", str(output),
     ]
-    # INV-tusos: the default launcher is the declared ``analyser_backend``
-    # zone wrapper, so the self-proof sees the launch; ``runner`` stays the
-    # test seam.
-    run = runner if runner is not None else backend_index_scip_python
     # Settled before the launch: a failure to settle the interpreter is not a
     # failure to launch scip-python, and must not be reported as one.
     child_env = with_heap_limit(settle_python(index_environment(project, env), cwd))
-    try:
-        completed = run(  # nosec B603 — argv is built here from a resolved binary
-            argv, cwd=str(cwd), capture_output=True, timeout=timeout_sec, check=False,
-            env=child_env,
-        )
-    except subprocess.TimeoutExpired as exc:
-        stderr = exc.stderr if isinstance(exc.stderr, bytes) else b""
-        raise ScipPythonInvocationFailed(
-            f"scip-python index timed out after {timeout_sec:.0f}s on {project}", stderr,
-        ) from exc
-    except OSError as exc:
-        # Gone since the probe, not executable, a bad interpreter line: the
-        # backend is skipped with this reason, not recorded as a crash.
-        raise ScipPythonNotInstalled(f"could not launch '{resolved}': {exc}") from exc
-    if completed.returncode != 0:
-        stderr = completed.stderr or b""
-        stop_if_indexer_ran_out("scip-python", completed.returncode, stderr)
-        raise ScipPythonInvocationFailed(
-            f"scip-python index exited {completed.returncode} on {project}",
-            stderr, returncode=completed.returncode,
-        )
-    if not output.is_file():
-        raise ScipPythonNoOutput(
-            f"scip-python index exited 0 but wrote no {output}", completed.stderr or b"",
-        )
-    return output.read_bytes()
+    completed = start_indexer(
+        runner if runner is not None else backend_index_scip_python, argv,
+        what="scip-python index", where=project, timeout_sec=timeout_sec,
+        cwd=str(cwd), capture_output=True, env=child_env,
+    )
+    return written_index(completed, output, what="scip-python index", where=project)

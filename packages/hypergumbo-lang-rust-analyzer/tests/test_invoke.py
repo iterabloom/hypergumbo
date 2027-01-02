@@ -18,12 +18,14 @@ from typing import Dict, List, Optional
 
 import pytest
 
+from hypergumbo_core.backend_runner import (
+    IndexerFailed,
+    IndexerMissing,
+    IndexerRefused,
+    IndexerWroteNothing,
+)
 from hypergumbo_core.memory_headroom import MemoryPressureError
 from hypergumbo_lang_rust_analyzer.invoke import (
-    RustAnalyzerInvocationFailed,
-    RustAnalyzerNoOutput,
-    RustAnalyzerNotInstalled,
-    RustAnalyzerRefused,
     run_rust_analyzer_scip,
 )
 
@@ -45,7 +47,7 @@ def _which_found(name: str, **_: object) -> str:
 
 class TestResolveBinary:
     def test_missing_binary_raises_not_installed(self, tmp_path: Path) -> None:
-        with pytest.raises(RustAnalyzerNotInstalled, match="rust-analyzer"):
+        with pytest.raises(IndexerMissing, match="rust-analyzer"):
             run_rust_analyzer_scip(
                 tmp_path, cwd=tmp_path, which=_which_missing,
             )
@@ -53,7 +55,7 @@ class TestResolveBinary:
     def test_error_message_includes_requested_name(
         self, tmp_path: Path,
     ) -> None:
-        with pytest.raises(RustAnalyzerNotInstalled, match="custom-bin"):
+        with pytest.raises(IndexerMissing, match="custom-bin"):
             run_rust_analyzer_scip(
                 tmp_path, cwd=tmp_path,
                 rust_analyzer_bin="custom-bin",
@@ -124,13 +126,13 @@ class TestRunnerFailures:
         def _runner(cmd, *, cwd, capture_output, timeout, **_):
             return _Completed(returncode=2, stderr=b"boom")
 
-        with pytest.raises(RustAnalyzerInvocationFailed) as excinfo:
+        with pytest.raises(IndexerFailed) as excinfo:
             run_rust_analyzer_scip(
                 tmp_path, cwd=tmp_path,
                 which=_which_found, runner=_runner,
             )
         assert "exited 2" in str(excinfo.value)
-        assert excinfo.value.stderr == b"boom"
+        assert excinfo.value.printed == b"boom"
 
     def test_timeout_raises_invocation_failed(self, tmp_path: Path) -> None:
         def _runner(cmd, *, cwd, capture_output, timeout, **_):
@@ -138,20 +140,20 @@ class TestRunnerFailures:
                 cmd=cmd, timeout=timeout, stderr=b"stuck",
             )
 
-        with pytest.raises(RustAnalyzerInvocationFailed) as excinfo:
+        with pytest.raises(IndexerFailed) as excinfo:
             run_rust_analyzer_scip(
                 tmp_path, cwd=tmp_path,
                 which=_which_found, runner=_runner, timeout_sec=5.0,
             )
-        assert "timed out after 5.0s" in str(excinfo.value)
-        assert excinfo.value.stderr == b"stuck"
+        assert "timed out after 5s" in str(excinfo.value)
+        assert excinfo.value.printed == b"stuck"
 
     def test_a_launch_that_fails_after_the_probe_is_not_installed(self, tmp_path: Path) -> None:
         """Gone, not executable, a bad interpreter line: a named skip, not a crash."""
         def _runner(cmd, **_):
             raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
-        with pytest.raises(RustAnalyzerNotInstalled, match="could not launch") as excinfo:
+        with pytest.raises(IndexerMissing, match="could not launch") as excinfo:
             run_rust_analyzer_scip(
                 tmp_path, cwd=tmp_path,
                 which=_which_found, runner=_runner,
@@ -165,12 +167,12 @@ class TestRunnerFailures:
                 cmd=cmd, timeout=timeout,
             )
 
-        with pytest.raises(RustAnalyzerInvocationFailed) as excinfo:
+        with pytest.raises(IndexerFailed) as excinfo:
             run_rust_analyzer_scip(
                 tmp_path, cwd=tmp_path,
                 which=_which_found, runner=_runner,
             )
-        assert excinfo.value.stderr == b""
+        assert excinfo.value.printed == b""
 
     def test_success_exit_but_no_index_raises_no_output(
         self, tmp_path: Path,
@@ -178,36 +180,36 @@ class TestRunnerFailures:
         def _runner(cmd, *, cwd, capture_output, timeout, **_):
             return _Completed(stderr=b"metadata failed")
 
-        with pytest.raises(RustAnalyzerNoOutput) as excinfo:
+        with pytest.raises(IndexerWroteNothing) as excinfo:
             run_rust_analyzer_scip(
                 tmp_path, cwd=tmp_path,
                 which=_which_found, runner=_runner,
             )
-        assert "no index.scip" in str(excinfo.value)
-        assert excinfo.value.stderr == b"metadata failed"
+        assert "index.scip" in str(excinfo.value)
+        assert excinfo.value.printed == b"metadata failed"
 
     def test_completed_without_stderr_handled(self, tmp_path: Path) -> None:
         """runner may return a CompletedProcess with stderr=None (defensive)."""
         def _runner(cmd, *, cwd, capture_output, timeout, **_):
             return _Completed(returncode=1, stderr=None)  # type: ignore[arg-type]
 
-        with pytest.raises(RustAnalyzerInvocationFailed) as excinfo:
+        with pytest.raises(IndexerFailed) as excinfo:
             run_rust_analyzer_scip(
                 tmp_path, cwd=tmp_path,
                 which=_which_found, runner=_runner,
             )
-        assert excinfo.value.stderr == b""
+        assert excinfo.value.printed == b""
 
     def test_no_output_without_stderr_handled(self, tmp_path: Path) -> None:
         def _runner(cmd, *, cwd, capture_output, timeout, **_):
             return _Completed(stderr=None)  # type: ignore[arg-type]
 
-        with pytest.raises(RustAnalyzerNoOutput) as excinfo:
+        with pytest.raises(IndexerWroteNothing) as excinfo:
             run_rust_analyzer_scip(
                 tmp_path, cwd=tmp_path,
                 which=_which_found, runner=_runner,
             )
-        assert excinfo.value.stderr == b""
+        assert excinfo.value.printed == b""
 
 
 class TestInvocationFailedCarriesReturncode:
@@ -217,7 +219,7 @@ class TestInvocationFailedCarriesReturncode:
         def _runner(cmd, *, cwd, capture_output, timeout, **_):
             return _Completed(returncode=101, stderr=b"panicked")
 
-        with pytest.raises(RustAnalyzerInvocationFailed) as excinfo:
+        with pytest.raises(IndexerFailed) as excinfo:
             run_rust_analyzer_scip(
                 tmp_path, cwd=tmp_path,
                 which=_which_found, runner=_runner,
@@ -239,13 +241,13 @@ class TestInvocationFailedCarriesReturncode:
         def _runner(cmd, *, cwd, capture_output, timeout, **_):
             raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout, stderr=b"")
 
-        with pytest.raises(RustAnalyzerInvocationFailed) as excinfo:
+        with pytest.raises(IndexerFailed) as excinfo:
             run_rust_analyzer_scip(
                 tmp_path, cwd=tmp_path,
                 which=_which_found, runner=_runner,
             )
         assert excinfo.value.returncode is None
-        assert excinfo.value.stderr == b""
+        assert excinfo.value.printed == b""
 
 
 def test_with_no_runner_the_launch_goes_through_the_analyser_backend_zone(
@@ -268,7 +270,7 @@ def test_with_no_runner_the_launch_goes_through_the_analyser_backend_zone(
 
 
 _NAME = "rust-analyzer"
-_REFUSED = RustAnalyzerRefused
+_REFUSED = IndexerRefused
 
 
 def _REPO_SETUP(repo: Path) -> None:

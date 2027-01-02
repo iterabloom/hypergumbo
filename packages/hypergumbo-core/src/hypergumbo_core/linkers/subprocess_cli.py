@@ -87,6 +87,7 @@ from ..analyze.base import make_symbol_id, sanitize_id_name_segment
 from ..discovery import find_files
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
+from ..type_backends import producers_of
 from ._concept_utils import has_concept
 from ._text_filters import language_from_path
 from .registry import LinkerContext, LinkerResult, LinkerRequirement, register_linker, always_on_unreviewed
@@ -1011,7 +1012,7 @@ SUBPROCESS_REQUIREMENTS = [
     # node is minted. The destinations are Python records: ``concept=command``
     # enriched onto the python analyzer's decorators/base_classes, argparse
     # handlers (resolvable on scip_python records as well), fire.Fire methods.
-    depends_on=[["python", "scip_python"]],
+    depends_on=[producers_of("python")],
     activation=always_on_unreviewed(),
 )
 def subprocess_linker(ctx: LinkerContext) -> LinkerResult:

@@ -326,11 +326,9 @@ def rust_analyzer_backend_enabled(
     present-tense disclosure is the one message that must never be lost, so
     this asks the resolver that owns the whole precedence chain instead.
     """
-    from .backend_selection import resolve_rust_analyzer_optin
+    from .backend_selection import backend_decision
 
-    return resolve_rust_analyzer_optin(
-        environ=environ, repo_root=repo_root,
-    ) is True
+    return backend_decision("rust_analyzer", environ=environ, repo_root=repo_root) is True
 
 
 def check_rust_analyzer_disclosure(
@@ -394,10 +392,10 @@ def check_rust_analyzer_disclosure(
     # scripts ARE RUNNING right now, and a standing grant does not make the
     # present tense less true.
     if not enabled:
-        from .backend_selection import resolve_rust_analyzer_optin
+        from .backend_selection import backend_decision
 
         # A no for this run: typed at the question, the flag or the variable.
-        if resolve_rust_analyzer_optin() is False:
+        if backend_decision("rust_analyzer") is False:
             return []
     if not enabled and repo_root is not None:
         from .backend_trust import read_decision

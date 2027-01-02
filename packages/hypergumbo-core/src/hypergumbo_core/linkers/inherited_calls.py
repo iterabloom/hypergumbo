@@ -402,6 +402,7 @@ from ..argument_fit import (
 )
 from ..arguments import stated as stated_arguments
 from ..axis_meta_keys import call_family_edge_types
+from ..backend_selection import BACKEND_NAMES
 from ..call_constructs import site_constructs
 from ..candidates import tied_callables
 from ..construction import (
@@ -1488,18 +1489,12 @@ def _return_type_read(callee: Symbol) -> tuple[str, bool] | None:
     # ordering, carried by ``priority=18`` against that linker's 15, which is
     # the axis for it.
     depends_on=[
-        [
+        sorted([
             "c", "clojure", "cpp", "csharp", "d", "dart", "elixir", "erlang", "go",
             "groovy", "java", "javascript", "kotlin", "lua", "objc", "ocaml",
-            "perl", "php", "python", "qml", "r", "ruby", "rust",
-            "rust_analyzer",  # WI-juzig: the second producer of rust
-            "scala",
-            "scip_go",  # the second producer of go
-            "scip_java",  # the second producer of java and kotlin
-            "scip_python",  # WI-nanom: the second producer of python
-            "scip_typescript",  # the second producer of javascript and typescript
-            "swift",
-        ],
+            "perl", "php", "python", "qml", "r", "ruby", "rust", "scala", "swift",
+            *BACKEND_NAMES,  # each the second producer of one of these
+        ]),
     ],
     # ADR-0057 §14.1: this pass's resolutions may demote the stub they were
     # derived from. Granted on audited evidence, not for being a linker: its

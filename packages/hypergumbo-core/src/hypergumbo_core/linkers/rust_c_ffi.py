@@ -89,6 +89,7 @@ from typing import Callable
 
 from .. import resolved_by
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Symbol, callee_name_of, make_pass_id
+from ..type_backends import producers_of
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -361,7 +362,7 @@ RUST_C_FFI_REQUIREMENTS = [
     requirements=RUST_C_FFI_REQUIREMENTS,
     activation=LinkerActivation(language_pairs=[("c", "rust"), ("cpp", "rust")]),
     # CNF: any-of C/C++ AND any-of the Rust producers.
-    depends_on=[["c", "cpp"], ["rust", "rust_analyzer"]],
+    depends_on=[["c", "cpp"], producers_of("rust")],
 )
 def rust_c_ffi_linker(ctx: LinkerContext) -> LinkerResult:
     """Registry entry: wraps :func:`link_rust_c_ffi`."""

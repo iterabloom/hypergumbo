@@ -78,6 +78,7 @@ from .. import resolved_by
 from ..analyze.base import make_symbol_id, mint_stand_in_fingerprint
 from ..framework_roles import UNRESOLVED
 from ..ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
+from ..type_backends import producers_of
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -1068,8 +1069,7 @@ TAURI_IPC_REQUIREMENTS = [
     ),
     # CNF: javascript (JS/TS share the analyzer pass id) AND rust — both
     # required for Tauri's invoke() ↔ #[command] bridge.
-    # rust has two producers (tree-sitter ``rust``, SCIP ``rust_analyzer``) (WI-juzig).
-    depends_on=[["javascript", "scip_typescript"], ["rust", "rust_analyzer"]],
+    depends_on=[producers_of("javascript"), producers_of("rust")],
 )
 def tauri_ipc_linker(ctx: LinkerContext) -> LinkerResult:
     """Tauri IPC linker for registry-based dispatch.

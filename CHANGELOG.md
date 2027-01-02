@@ -86,6 +86,10 @@ Optional: a checkout cloned from GitHub works as before.
 - **`smart-test` can split a long run across those machines** (`git config --local smart-test.remote NAME`). What no machine finishes runs locally; a failed test is never rerun. `--local` and `--remote` override.
 - **The worker waits for room**: not beside or just before a scheduled run, nor short of memory. A failure for lack of memory is named as one.
 
+#### Type-checker backends
+
+- **A new backend is one description and one small package.** The list of backends, the run and its messages are shared by all five.
+
 #### CI and tests
 
 - **The per-PR pipeline can install from a mounted package cache, with no internet.** `scripts/build-ci-cache` builds one, and every file is checked against `.ci/wheel-hashes.txt`.

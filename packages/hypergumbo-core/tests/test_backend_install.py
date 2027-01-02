@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from hypergumbo_core import backend_install as bi
+from hypergumbo_core.type_backends import TypeBackend
 from hypergumbo_core.backend_presence import is_backend_installed
 from hypergumbo_core.safety_zones import SafetyZoneViolation, backend_tools_extract, backend_tools_remove, backend_tools_write
 from hypergumbo_core.tool_path import backend_tools_root, outside_path, resolve_outside
@@ -476,7 +477,7 @@ def test_installed_means_the_package_and_the_program(name: str, monkeypatch, tmp
     module = importlib.import_module(f"hypergumbo_core.{stem}_install")
     asked: "list[Path | None]" = []
     for package, program in ((True, True), (True, False), (False, True)):
-        monkeypatch.setattr(module, f"is_{stem}_integration_installed", lambda package=package: package)
+        monkeypatch.setattr(TypeBackend, "has_package", lambda _self, package=package: package)
         monkeypatch.setattr(module, f"is_{stem}_available",
                             lambda repo_root=None, program=program: asked.append(repo_root) or program)
         assert is_backend_installed(name, repo_root=tmp_path) is (package and program)

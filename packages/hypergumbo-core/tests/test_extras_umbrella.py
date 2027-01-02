@@ -404,7 +404,7 @@ class TestExtrasComponentsTable:
         rows = _extras_components()
         names = [row[0] for row in rows]
         assert names == ["grammars", "gitleaks",
-                         "scip-python", "scip-typescript", "scip-go", "scip-java", "rust-analyzer"]
+                         "rust-analyzer", "scip-python", "scip-typescript", "scip-go", "scip-java"]
         for name, is_available, install, uninstall in rows:
             assert callable(is_available), name
             assert callable(install), name

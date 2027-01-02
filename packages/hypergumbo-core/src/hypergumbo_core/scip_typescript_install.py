@@ -19,12 +19,10 @@ repository can commit the yarn it wants run), and ``--infer-tsconfig``
 writes a ``tsconfig.json`` into the project directory. The invoker in the
 backend package says what is passed instead.
 
-Two probes, the same two the scip-python backend has:
-
-* :func:`is_scip_typescript_available`: the binary resolves on ``PATH`` and
-  answers ``--version``, through the ``repo_inspection`` zone's probe
-  wrapper. It reads nothing and indexes nothing.
-  :func:`scip_typescript_unavailable_reason` says why not.
+:func:`is_scip_typescript_available` is its probe: the binary resolves on
+``PATH`` and answers ``--version``, through the ``repo_inspection`` zone's
+probe wrapper. It reads nothing and indexes nothing.
+:func:`scip_typescript_unavailable_reason` says why not.
 
 THE PROBE RUNS NOTHING OF THE ANALYSED REPOSITORY. Run with hypergumbo's own
 working directory, which is often inside that repository, ``which`` and the
@@ -41,9 +39,6 @@ probe shares; the ``node`` check and the per-process cache are this
 module's own. Every other
 environment variable passes through, ``NODE_OPTIONS`` and ``NODE_PATH``
 among them: they are the user's settings, not the repository's.
-* :func:`is_scip_typescript_integration_installed`: the Python wrapper
-  package imports, so ``--backend scip-typescript`` cannot silently do
-  nothing.
 
 ONE PROBE PER PROCESS. On by default, the backend is asked about twice in
 every run (the resolved backend set the results cache keys on, then the
@@ -60,7 +55,6 @@ releases require Node.js 22.
 """
 from __future__ import annotations
 
-import importlib.util
 import os
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple
@@ -76,8 +70,6 @@ SCIP_TYPESCRIPT_BINARY = "scip-typescript"
 SCIP_TYPESCRIPT_NPM_PACKAGE = "@sourcegraph/scip-typescript"
 #: The version the recorded fixtures were produced with.
 SCIP_TYPESCRIPT_PINNED_VERSION = "0.4.0"
-#: The Python integration package's import name.
-SCIP_TYPESCRIPT_INTEGRATION_MODULE = "hypergumbo_lang_scip_typescript"
 
 
 def scip_typescript_unavailable_reason(
@@ -130,11 +122,3 @@ def is_scip_typescript_available(
     return scip_typescript_unavailable_reason(
         repo_root=repo_root, environ=environ, which=which, runner=runner,
     ) is None
-
-
-def is_scip_typescript_integration_installed(
-    *, find_spec: Optional[Callable[[str], Any]] = None,
-) -> bool:
-    """True when ``hypergumbo_lang_scip_typescript`` is importable (no import performed)."""
-    lookup = find_spec if find_spec is not None else importlib.util.find_spec
-    return lookup(SCIP_TYPESCRIPT_INTEGRATION_MODULE) is not None

@@ -21,7 +21,6 @@ from hypergumbo_core.scip_typescript_install import (
     SCIP_TYPESCRIPT_NPM_PACKAGE,
     SCIP_TYPESCRIPT_PINNED_VERSION,
     is_scip_typescript_available,
-    is_scip_typescript_integration_installed,
     scip_typescript_unavailable_reason,
 )
 
@@ -145,22 +144,6 @@ class TestTheProbeRunsNothingOfTheRepository:
         assert scip_typescript_unavailable_reason(
             environ={"PATH": "/usr/bin"}, which=_found,
             runner=lambda argv, **kw: _Completed()) is None
-
-
-class TestTheIntegrationProbe:
-    def test_present_and_absent(self) -> None:
-        assert is_scip_typescript_integration_installed(find_spec=lambda name: object()) is True
-        assert is_scip_typescript_integration_installed(find_spec=lambda name: None) is False
-
-    def test_the_default_asks_importlib_for_the_package(self) -> None:
-        asked: list[str] = []
-
-        def find_spec(name: str):
-            asked.append(name)
-            return None
-
-        is_scip_typescript_integration_installed(find_spec=find_spec)
-        assert asked == ["hypergumbo_lang_scip_typescript"]
 
 
 class TestOneProbePerProcess:

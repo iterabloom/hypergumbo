@@ -89,6 +89,7 @@ from .registry import (
     register_linker,
 )
 from ..pass_silence import silence_reason_for_candidates
+from ..type_backends import producers_of
 
 PASS_ID = make_pass_id("solidity-abi-linker")
 
@@ -485,7 +486,7 @@ SOLIDITY_ABI_REQUIREMENTS = [
     ),
     # CNF: javascript (JS/TS share the analyzer pass id) AND solidity (the
     # on-chain contract side) — both required for ABI binding resolution.
-    depends_on=[["javascript", "scip_typescript"], ["solidity"]],
+    depends_on=[producers_of("javascript"), ["solidity"]],
 )
 def solidity_abi_linker(ctx: LinkerContext) -> LinkerResult:
     """Solidity ABI linker for registry-based dispatch.

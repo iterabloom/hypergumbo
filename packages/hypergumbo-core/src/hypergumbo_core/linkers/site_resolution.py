@@ -82,6 +82,7 @@ from typing import TYPE_CHECKING, Iterable, Optional
 
 from .. import resolved_by
 from ..ir import PASS_VERSION, AnalysisRun, Edge, Symbol, callee_tokens, make_pass_id
+from ..type_backends import TYPE_BACKENDS
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -198,7 +199,7 @@ def resolve_at_sites(
     # backend's that hands one over (scip-typescript, rust-analyzer). CNF
     # cannot pair each arm with its own backend, so a repository with one
     # language's arm and the other's backend reads as satisfied.
-    depends_on=[["javascript", "rust"], ["scip_typescript", "rust_analyzer"]],
+    depends_on=[["javascript", "rust"], [one.name for one in TYPE_BACKENDS if one.gives_sites]],
     # ADR-0057 §14.1, granted on audited evidence (docs/audits/0032): 200 of
     # 200 read correct on two repositories, every token naming its target.
     supersedes_consumed_stub=True,

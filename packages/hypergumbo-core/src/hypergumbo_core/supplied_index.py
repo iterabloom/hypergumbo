@@ -95,6 +95,7 @@ from typing import (
 )
 
 from . import backend_presence
+from .type_backends import TYPE_BACKENDS
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .ir import AnalysisRun
@@ -102,24 +103,18 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 SUPPLIED_INDEX_ENV_VAR = "HYPERGUMBO_SCIP_INDEX"
 
 #: ``metadata.tool_info.name`` -> the backend that translates that tool's index.
-PRODUCERS: Dict[str, str] = {
-    "rust-analyzer": "rust_analyzer",
-    "scip-go": "scip_go",
-    "scip-java": "scip_java",
-    "scip-python": "scip_python",
-    "scip-typescript": "scip_typescript",
-}
+PRODUCERS: Dict[str, str] = {one.program: one.name for one in TYPE_BACKENDS}
 
 #: What an index given with ``--trial-scip-index`` has for a backend.
 TRIAL = "scip_trial"
 
 #: The source files of a shipped backend's tool that its backend covers, for
-#: the one tool that also indexes a language its backend does not.
-_COVERED_SUFFIXES = {"scip-java": (".java", ".kt", ".kts")}
+#: a tool that also indexes a language its backend does not.
+_COVERED_SUFFIXES = {one.program: one.suffixes for one in TYPE_BACKENDS if one.suffixes}
 
 #: The backends whose tools leave ``Document.position_encoding`` unset and
 #: count as their compilers do, in UTF-16 units. The others count bytes.
-_UTF16_BY_DEFAULT = frozenset({"scip_java", "scip_python", "scip_typescript"})
+_UTF16_BY_DEFAULT = frozenset(one.name for one in TYPE_BACKENDS if one.counts_utf16)
 
 #: ``Document.position_encoding`` -> (the codec whose units it counts, their width).
 _UNITS = {1: ("utf-8", 1), 2: ("utf-16-le", 2), 3: ("utf-32-le", 4)}

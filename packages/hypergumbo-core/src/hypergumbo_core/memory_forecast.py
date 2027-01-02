@@ -9,9 +9,9 @@ opens no file, and reads no more than the run's file index already holds.
 THE ESTIMATE, in MB, with S the megabytes of source in the run's file index:
 
 * the analysis: ``150 + 70 * S``;
-* the type checkers that will run: at least 1000, and 260 for each megabyte in
-  their languages (170 for scip-typescript), added up, since they run at the
-  same time.
+* the type checkers that will run: at least 1000, and for each megabyte in
+  their languages what their description says (``memory_mb_per_mb``), added up,
+  since they run at the same time.
   One that reads an index given with ``--scip-index`` runs no program, so it
   is not counted.
 
@@ -55,6 +55,7 @@ from typing import Callable, Collection, Iterable, List, NamedTuple, Optional, S
 from . import memory_reservations
 from .memory_headroom import MemoryPressureError, format_headroom
 from .memory_reservations import InTheWay
+from .type_backends import TYPE_BACKENDS, type_backend
 
 #: Runs whatever the estimate says, for a caller with no command line.
 FORCE_ENV_VAR = "HYPERGUMBO_FORCE_HEAVY"
@@ -68,20 +69,8 @@ WAIT_S = 5.0
 #: The chance of running out from which a run is refused.
 REFUSE_AT = 0.10
 
-#: The languages of each type checker.
-_CHECKED: "dict[str, tuple[str, ...]]" = {
-    "rust_analyzer": ("rust",),
-    "scip_go": ("go",),
-    "scip_java": ("java", "kotlin"),
-    "scip_python": ("python",),
-    "scip_typescript": ("javascript", "typescript"),
-}
-
-#: What a type checker takes for a megabyte of source, where it is not 260.
-_MB_PER_MB = {"scip_typescript": 170}
-
-#: The passes that start one.
-TYPE_CHECKERS = frozenset(_CHECKED)
+#: The passes that start a type checker.
+TYPE_CHECKERS = frozenset(one.name for one in TYPE_BACKENDS)
 
 #: Measured peak / estimate of whole surveys, without and with type checkers.
 _MEASURED: "dict[bool, tuple[float, ...]]" = {
@@ -205,7 +194,7 @@ def estimate_mb(
     if not any(checked_mb.values()):
         return plain, plain
     return plain, max(plain, 1000 + sum(
-        _MB_PER_MB.get(name, 260) * size for name, size in checked_mb.items()))
+        type_backend(name).memory_mb_per_mb * size for name, size in checked_mb.items()))
 
 
 class _Need(NamedTuple):
@@ -222,7 +211,7 @@ def _need(files: Iterable[Path], backends: Collection[str], max_files: Optional[
     files = list(files)
     whole = _source_mb(files, None)
     by_checker = {
-        name: sum(whole.get(language, 0.0) for language in _CHECKED[name])
+        name: sum(whole.get(language, 0.0) for language in type_backend(name).languages)
         for name in sorted(backends)
     }
     source = whole if max_files is None else _source_mb(files, max_files)

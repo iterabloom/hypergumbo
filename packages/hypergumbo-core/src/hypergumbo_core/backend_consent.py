@@ -45,23 +45,10 @@ from pathlib import Path
 from typing import Callable, MutableMapping, Optional
 
 from .backend_presence import is_backend_installed
-from .backend_selection import (
-    RUST_ANALYZER_ENV_VAR,
-    SCIP_JAVA_ENV_VAR,
-    resolve_rust_analyzer_optin,
-    resolve_scip_java_optin,
-)
+from .backend_selection import backend_decision
 from .backend_trust import read_decision, record_decision
-from .discovery import find_files
-from .rust_analyzer_install import finds_a_cargo_project
 from .supplied_index import supplied_backends
-
-#: The build files scip-java looks for at the repository root, per tool.
-_JVM_BUILDS = (
-    ("Maven", ("pom.xml",)),
-    ("Gradle", ("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")),
-)
-
+from .type_backends import TYPE_BACKENDS
 
 class BackendConsentNeeded(Exception):
     """A backend would run the repository's code, and nobody is there to ask."""
@@ -80,34 +67,9 @@ class _Pending:
     lapsed: bool
 
 
-def _holds(repo_root: Path, patterns: "list[str]") -> bool:
-    return next(iter(find_files(repo_root, patterns)), None) is not None
-
-
-def _rust_work(repo_root: Path) -> Optional[str]:
-    """What rust-analyzer would run here, or None."""
-    return "Rust code" if finds_a_cargo_project(repo_root) else None
-
-
-def _java_work(repo_root: Path) -> Optional[str]:
-    """What scip-java would run here: the root's build, when there is Java or Kotlin to read."""
-    for tool, names in _JVM_BUILDS:
-        if any((repo_root / name).is_file() for name in names):
-            return f"a {tool} build" if _holds(repo_root, ["*.java", "*.kt"]) else None
-    return None
-
-
 def _installed(backend: str, repo_root: Path) -> bool:
     """Whether both halves of ``backend`` are here: the Python package and the program."""
     return is_backend_installed(backend.replace("_", "-"), repo_root=repo_root)
-
-
-_BACKENDS = (
-    ("rust_analyzer", "rust-analyzer", RUST_ANALYZER_ENV_VAR, resolve_rust_analyzer_optin, _rust_work,
-     "the Rust here", "its code as you:\nits build scripts (build.rs) and its proc macros."),
-    ("scip_java", "scip-java", SCIP_JAVA_ENV_VAR, resolve_scip_java_optin, _java_work,
-     "the Java and Kotlin here", "that build as you:\nits scripts, its plugins, and whatever they download."),
-)
 
 
 def _pending(
@@ -116,16 +78,17 @@ def _pending(
     """The backends that would run this repository's code and have not been answered for."""
     found = []
     supplied = supplied_backends(repo_root, environ)
-    for backend, flag, variable, resolve, work, reads, runs in _BACKENDS:
-        if backend in supplied:  # it reads an index, and runs nothing of the project
+    for one in TYPE_BACKENDS:
+        backend, variable = one.name, one.variable
+        if one.runs_code is None or backend in supplied:  # it reads, and runs nothing of the project
             continue
         recorded = None if variable in environ else read_decision(repo_root, backend, environ=environ)
         lapsed = recorded is not None and recorded.recorded_grant and recorded.build_changed
-        if not lapsed and resolve(environ=environ, repo_root=repo_root) is not None:
+        if not lapsed and backend_decision(backend, environ=environ, repo_root=repo_root) is not None:
             continue
-        has = work(repo_root)
+        has = one.runs_code.found(repo_root)
         if has is not None and installed(backend, repo_root):
-            found.append(_Pending(backend, flag, variable, has, reads, runs, lapsed))
+            found.append(_Pending(backend, one.program, variable, has, one.runs_code.target, one.runs_code.runs, lapsed))
     return found
 
 

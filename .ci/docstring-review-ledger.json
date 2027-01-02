@@ -1888,14 +1888,6 @@
    "reviewed": "2026-10-25",
    "run": "2026-10-25"
   },
-  "packages/hypergumbo-lang-rust-analyzer/src/hypergumbo_lang_rust_analyzer/gate.py": {
-   "reviewed": "2026-10-16",
-   "run": "2026-10-16"
-  },
-  "packages/hypergumbo-lang-rust-analyzer/src/hypergumbo_lang_rust_analyzer/graceful_degrade.py": {
-   "reviewed": "2026-12-17",
-   "run": "2026-12-17"
-  },
   "packages/hypergumbo-lang-rust-analyzer/src/hypergumbo_lang_rust_analyzer/invoke.py": {
    "reviewed": "2026-10-17",
    "run": "2026-10-17"
@@ -1913,10 +1905,6 @@
    "run": "2026-12-28"
   },
   "packages/hypergumbo-lang-scip-go/src/hypergumbo_lang_scip_go/analyzer.py": {
-   "reviewed": "2026-12-28",
-   "run": "2026-12-28"
-  },
-  "packages/hypergumbo-lang-scip-go/src/hypergumbo_lang_scip_go/gate.py": {
    "reviewed": "2026-12-28",
    "run": "2026-12-28"
   },
@@ -1940,10 +1928,6 @@
    "reviewed": "2026-12-17",
    "run": "2026-12-17"
   },
-  "packages/hypergumbo-lang-scip-java/src/hypergumbo_lang_scip_java/gate.py": {
-   "reviewed": "2026-12-08",
-   "run": "2026-12-08"
-  },
   "packages/hypergumbo-lang-scip-java/src/hypergumbo_lang_scip_java/invoke.py": {
    "reviewed": "2026-12-17",
    "run": "2026-12-17"
@@ -1957,10 +1941,6 @@
    "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-scip-python/src/hypergumbo_lang_scip_python/analyzer.py": {
-   "reviewed": "2026-12-17",
-   "run": "2026-12-17"
-  },
-  "packages/hypergumbo-lang-scip-python/src/hypergumbo_lang_scip_python/gate.py": {
    "reviewed": "2026-12-17",
    "run": "2026-12-17"
   },
@@ -1979,10 +1959,6 @@
   "packages/hypergumbo-lang-scip-typescript/src/hypergumbo_lang_scip_typescript/analyzer.py": {
    "reviewed": "2026-12-17",
    "run": "2026-12-17"
-  },
-  "packages/hypergumbo-lang-scip-typescript/src/hypergumbo_lang_scip_typescript/gate.py": {
-   "reviewed": "2026-12-08",
-   "run": "2026-12-08"
   },
   "packages/hypergumbo-lang-scip-typescript/src/hypergumbo_lang_scip_typescript/invoke.py": {
    "reviewed": "2026-12-17",

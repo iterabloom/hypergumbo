@@ -73,6 +73,7 @@ from .commands.slice import cmd_slice
 from .commands.survey import cmd_run
 from .commands.symbols import cmd_symbols
 from .commands.verify_claims import cmd_verify_claims
+from .type_backends import TYPE_BACKENDS
 
 
 def _registered_subcommands(parser: argparse.ArgumentParser) -> "set[str]":
@@ -192,10 +193,10 @@ For help on ALL commands:   hypergumbo --help --all"""
             "PROC MACROS, and 'scip-java' (Java and Kotlin) RUNS THE "
             "REPOSITORY'S MAVEN OR GRADLE BUILD: hypergumbo asks before "
             "either, and naming one here is a yes in advance, for a run with "
-            "no terminal to ask. 'tree-sitter' turns all five off for this "
-            "run. Without the flag: the environment (HYPERGUMBO_RUST_ANALYZER "
-            "/ HYPERGUMBO_SCIP_PYTHON / HYPERGUMBO_SCIP_TYPESCRIPT / "
-            "HYPERGUMBO_SCIP_GO / HYPERGUMBO_SCIP_JAVA; =0 turns one off), then the per-repository "
+            "no terminal to ask. 'tree-sitter' turns all of them off for this "
+            "run. Without the flag: the environment ("
+            + " / ".join(one.variable for one in TYPE_BACKENDS) +
+            "; =0 turns one off), then the per-repository "
             "trust decision or the config tiers."
         ),
     )
@@ -207,8 +208,9 @@ For help on ALL commands:   hypergumbo --help --all"""
             "Use a SCIP index somebody already made, for example in CI, "
             "instead of running the indexer: nothing is launched, no build of "
             "the repository runs, and no question is asked. May be given more "
-            "than once. The tool that made the index (rust-analyzer, scip-go, "
-            "scip-java, scip-python, scip-typescript) says which backend reads "
+            "than once. The tool that made the index ("
+            + ", ".join(sorted(one.program for one in TYPE_BACKENDS)) +
+            ") says which backend reads "
             "it. DIR is the directory of the analysed repository that the "
             "index's paths start from; without it, the directory that holds "
             "FILE when FILE is inside the repository, otherwise the "
@@ -1125,8 +1127,8 @@ The output begins with passes suggested for your current directory."""
     p_install_backend = sub.add_parser(
         "install-backend",
         help=(
-            "Install type-checker backends (scip-python, scip-typescript, "
-            "scip-go, scip-java, rust-analyzer) and what they need, in hypergumbo's own folder"
+            f"Install type-checker backends ({', '.join(_BACKEND_LANGUAGES)}) "
+            "and what they need, in hypergumbo's own folder"
         ),
     )
     p_install_backend.add_argument(
@@ -1172,8 +1174,10 @@ The output begins with passes suggested for your current directory."""
         "backend_name",
         metavar="BACKEND",
         type=_backend_trust_name,
-        help=("Backend to decide about (rust-analyzer or scip-java; the "
-              "rust_analyzer and scip_java spellings are accepted too)"),
+        help=("Backend to decide about ("
+              + " or ".join(one.program for one in TYPE_BACKENDS if one.runs_code is not None) + "; the "
+              + " and ".join(one.name for one in TYPE_BACKENDS if one.runs_code is not None)
+              + " spellings are accepted too)"),
     )
     p_trust.add_argument(
         "path", nargs="?", default=".", help="Repository root (default: .)",

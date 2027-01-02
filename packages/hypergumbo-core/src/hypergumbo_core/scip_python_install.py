@@ -9,16 +9,13 @@ trust-store gate therefore does not apply: it is on once installed, and
 turning it off is an ordinary preference (ADR-0045 rulings 5 and 9,
 ``[backends] scip_python = false``).
 
-Two probes, mirroring :mod:`rust_analyzer_install`:
+The probe of the program:
 
 * :func:`is_scip_python_available` — the ``scip-python`` binary resolves
   outside the repository (``PATH``, then hypergumbo's own ``bin``) and
   answers ``--version`` (a rustup-proxy-shaped failure is the
   reason a bare ``which`` is not enough). Through the ``repo_inspection``
   safety zone's probe wrapper: it reads nothing and indexes nothing.
-* :func:`is_scip_python_integration_installed` — the Python wrapper package
-  imports, so ``--backend scip-python`` cannot silently no-op the way the
-  Rust backend once did (BUG-06).
 
 ``hypergumbo install-backend scip-python`` installs the program and the
 package (:mod:`backend_install`), the program in hypergumbo's own folder. On
@@ -30,7 +27,6 @@ with (ADR-0057 §12).
 """
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
@@ -43,8 +39,6 @@ SCIP_PYTHON_BINARY = "scip-python"
 SCIP_PYTHON_NPM_PACKAGE = "@sourcegraph/scip-python"
 #: The version the recorded fixtures were produced with.
 SCIP_PYTHON_PINNED_VERSION = "0.6.6"
-#: The Python integration package's import name.
-SCIP_PYTHON_INTEGRATION_MODULE = "hypergumbo_lang_scip_python"
 
 
 def is_scip_python_available(
@@ -59,11 +53,3 @@ def is_scip_python_available(
         SCIP_PYTHON_BINARY, timeout=5.0, repo_root=repo_root, environ=environ,
         which=which, runner=runner,
     ) is None
-
-
-def is_scip_python_integration_installed(
-    *, find_spec: Optional[Callable[[str], Any]] = None,
-) -> bool:
-    """True when ``hypergumbo_lang_scip_python`` is importable (no import performed)."""
-    lookup = find_spec if find_spec is not None else importlib.util.find_spec
-    return lookup(SCIP_PYTHON_INTEGRATION_MODULE) is not None

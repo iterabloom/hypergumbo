@@ -48,17 +48,11 @@ def test_backend_names_lists_every_registered_backend() -> None:
 def test_the_cache_key_set_can_name_every_registered_backend(tmp_path: Path) -> None:
     """``resolved_backend_set`` with every backend switched on and present.
 
-    A backend with no clause there is never in the results-cache key. One
-    whose clause this test does not feed a probe answers from the machine,
-    and the test then says so: give it its probe here.
+    A registered backend with no description is never in the results-cache key.
     """
     environ = {f"HYPERGUMBO_{name.upper()}": "1" for name in _registered()}
     names = backend_selection.resolved_backend_set(
-        repo_root=tmp_path, environ=environ,
-        is_available=lambda: True, is_scip_python_available=lambda: True,
-        is_scip_typescript_available=lambda: True, is_scip_go_available=lambda: True,
-        is_scip_java_available=lambda: True,
-    )
+        repo_root=tmp_path, environ=environ, has_program=lambda _name: True)
     assert set(names) == _registered()
 
 

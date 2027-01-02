@@ -15,35 +15,17 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+from .type_backends import type_backend
+
 
 def has_package(name: str) -> bool:
     """Whether the hypergumbo package of the backend ``name`` can be imported."""
-    from . import (
-        rust_analyzer_install, scip_go_install, scip_java_install, scip_python_install, scip_typescript_install,
-    )
-
-    return {
-        "scip-python": scip_python_install.is_scip_python_integration_installed,
-        "scip-typescript": scip_typescript_install.is_scip_typescript_integration_installed,
-        "scip-go": scip_go_install.is_scip_go_integration_installed,
-        "scip-java": scip_java_install.is_scip_java_integration_installed,
-        "rust-analyzer": rust_analyzer_install.is_rust_analyzer_integration_installed,
-    }[name]()
+    return type_backend(name).has_package()
 
 
 def has_program(name: str, *, repo_root: Optional[Path] = None) -> bool:
     """Whether the backend's program answers, found outside ``repo_root``."""
-    from . import (
-        rust_analyzer_install, scip_go_install, scip_java_install, scip_python_install, scip_typescript_install,
-    )
-
-    return {
-        "scip-python": scip_python_install.is_scip_python_available,
-        "scip-typescript": scip_typescript_install.is_scip_typescript_available,
-        "scip-go": scip_go_install.is_scip_go_available,
-        "scip-java": scip_java_install.is_scip_java_available,
-        "rust-analyzer": rust_analyzer_install.is_rust_analyzer_available,
-    }[name](repo_root=repo_root)
+    return type_backend(name).has_program(repo_root)
 
 
 def is_backend_installed(name: str, *, repo_root: Optional[Path] = None) -> bool:

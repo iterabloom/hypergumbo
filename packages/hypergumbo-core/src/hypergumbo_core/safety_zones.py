@@ -776,11 +776,10 @@ def tmp_artifact_dir(*, prefix: str | None = None) -> Iterator[str]:
     directory rather than a named path — ``gitleaks.install_gitleaks`` (archive
     extraction), ``gitleaks._scan`` (the scan's working directory),
     ``build_grammars.build_all_grammars`` (the default grammar build directory,
-    which must be private: pip runs the ``setup.py`` written into it), the
-    rust-analyzer run in ``graceful_degrade``, scip-python's and scip-java's
-    index scratch, and scip-typescript's (its index, and the scratch project that names the
-    files no ``tsconfig.json`` of the repository includes; its availability
-    probe runs from the filesystem root, not from here).
+    which must be private: pip runs the ``setup.py`` written into it), and
+    ``backend_runner.run_backend`` (every type-checker backend's index, and
+    what its package writes beside it: scip-typescript's project for the files
+    no ``tsconfig.json`` of the repository includes).
 
     WHY A WRAPPER. Every fs-write primitive on a claimed entry point must
     route through a wrapper, and ``tempfile.TemporaryDirectory`` creates a
@@ -1363,7 +1362,7 @@ def backend_index_scip_typescript(argv: list[str], **kwargs: Any) -> "subprocess
 
     SAFETY ZONE: ``analyser_backend``. Reached whenever the scip-typescript
     binary is installed and the backend is not turned off: it is ON BY
-    DEFAULT (``backend_selection.SCIP_TYPESCRIPT_DEFAULT``), and
+    DEFAULT (``type_backends``: it runs none of the repository's code), and
     ``--backend tree-sitter``, ``HYPERGUMBO_SCIP_TYPESCRIPT=0`` or
     ``[backends] scip_typescript = false`` in the user's config.toml OR the
     analysed repo's own ``.hypergumbo.toml`` turns it off, so a repository
@@ -1394,7 +1393,7 @@ def backend_index_scip_go(argv: list[str], **kwargs: Any) -> "subprocess.Complet
 
     SAFETY ZONE: ``analyser_backend``. Reached whenever the scip-go backend
     runs: it is ON BY DEFAULT once installed
-    (``backend_selection.SCIP_GO_DEFAULT``), and ``--backend tree-sitter``,
+    (``type_backends``: it runs none of the repository's code), and ``--backend tree-sitter``,
     ``HYPERGUMBO_SCIP_GO=0`` or ``[backends] scip_go = false`` in the user's
     config.toml turns it off. The analysed repository's own
     ``.hypergumbo.toml`` may not carry the key (ADR-0045 ruling 3; the
