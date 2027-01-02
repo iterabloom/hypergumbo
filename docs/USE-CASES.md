@@ -202,6 +202,15 @@ hypergumbo test-coverage
 hypergumbo test-coverage --max-tests 0  # Only untested
 ```
 
+### Compare What Tests Reach With What Ran
+
+```bash
+pytest --cov --cov-context=test && coverage json --show-contexts
+hypergumbo test-coverage --coverage-report coverage.json --test test_login
+```
+
+It lists the functions that ran though the graph has no way to them from the test, and those the test reaches that did not run. LCOV files work too; most do not say which test ran what.
+
 ### Prepare Context for AI Coding
 
 ```bash

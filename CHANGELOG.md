@@ -29,6 +29,7 @@ Rust and Go method calls reach the right function more often, more built-in type
 - **An Angular template is linked to its component**: a button or binding reaches the method it calls, and child components their class.
 - **`hypergumbo impact SYMBOL` says what a change to a function can reach**: the tests with a path to it, each path line by line, the callers no test was found for, and the files, network and processes it may touch. Nothing is run, and what the survey could not resolve is said beside the answer.
 - **`hypergumbo impact` with no symbol answers for your change**: what you have not committed, or a whole branch with `--since main`.
+- **`test-coverage --coverage-report FILE` compares what tests reach in the graph with what ran**, for one test with `--test`. Reads coverage.py's JSON and LCOV.
 - **The sketch's Configuration section says how to build and test the project**: language version, direct dependencies, build and test commands.
 - **Reading the host's locale is a finding in JavaScript.** Constructing an `Intl` formatter (`new Intl.NumberFormat()`) or calling `Intl.DateTimeFormat()` is a `host_info_read`.
 - **A JavaScript construction through a global is in the map** (`new window.WebSocket(url)`). It was missing.

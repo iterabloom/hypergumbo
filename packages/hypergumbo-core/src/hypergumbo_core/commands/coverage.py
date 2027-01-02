@@ -2,14 +2,28 @@
 """``hypergumbo test-coverage``: which functions a survey's tests reach.
 
 A static estimate; ``_test_coverage_caveats`` says what it misses per language.
+With ``--coverage-report`` the estimate is set beside what a coverage report
+says ran (:mod:`hypergumbo_core.coverage_report`).
 """
 import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any, Mapping, Optional, Sequence
 
+from ..coverage_report import (
+    Comparison,
+    CoverageReport,
+    CoverageReportError,
+    Observed,
+    TestNames,
+    compare,
+    observe,
+    read_coverage_report,
+    same_test,
+)
 from ..ranking import STATIC_TEST_REACH_BLIND_SPOT
-from ..schema import READ_VIEW_SCHEMA_VERSION
+from ..schema import OBSERVED_EXECUTION_SCHEMA_VERSION, READ_VIEW_SCHEMA_VERSION
 from .output import (
     _format_symbol_display_name,
     _print_output_summary,
@@ -111,6 +125,121 @@ def _test_coverage_caveats(detected_languages: set[str]) -> dict[str, object]:
     }
 
 
+#: The comparison's groups in the order they are shown: the JSON key, the
+#: :class:`Comparison` field, the line of the summary, and the heading of the
+#: list for the two groups that hold a disagreement.
+_COMPARED: tuple[tuple[str, str, Optional[str]], ...] = (
+    ("both", "ran, and a test reaches them in the graph", None),
+    ("ran_only", "ran, and no test reaches them in the graph",
+     "Ran, but the graph has no way from a test to them (links it lacks)"),
+    ("reached_only", "a test reaches them in the graph, and they did not run",
+     "A test reaches them in the graph, but they did not run in this report"),
+    ("neither", "neither", None),
+    ("undecided", "the report cannot say", None),
+    ("not_in_report", "not in the report", None),
+)
+
+
+def _report_usage_error(args: argparse.Namespace) -> Optional[str]:
+    """What is wrong with the flags of the comparison, or None."""
+    if getattr(args, "coverage_report", None) is None:
+        return "--test needs --coverage-report FILE" if getattr(args, "test", None) is not None else None
+    if args.min_tests is not None or args.max_tests is not None:
+        return "--min-tests and --max-tests do not go with --coverage-report"
+    return None
+
+
+def _print_comparison(
+    args: argparse.Namespace, report: CoverageReport, tests: Sequence[Mapping[str, Any]],
+    targets: Mapping[str, Mapping[str, Any]], reached: Mapping[str, set[str]],
+) -> Optional[str]:
+    """Print the static answer beside the report's; or say why it cannot be done."""
+    observed = observe(report, list(targets.values()))
+    # In the order of the source: ``reached`` comes in no order.
+    in_order = sorted(reached, key=lambda one: (
+        targets[one]["path"], targets[one]["span"]["start_line"], one))
+    names = TestNames(tests)
+    graph_tests: Optional[list[str]] = None
+    report_tests: Optional[list[str]] = None
+    if args.test is not None:
+        if not report.test_names:
+            return ("this report does not say which test ran what, so --test has no answer. "
+                    "With pytest: `pytest --cov --cov-context=test`, then "
+                    "`coverage json --show-contexts`")
+        graph_tests = names.all_of(args.test)
+        report_tests = [name for name in report.test_names if same_test(args.test, name)]
+        for where, found in (("survey", graph_tests), ("report", report_tests)):
+            if not found:
+                return f"no test of the {where} is named {args.test}"
+    result = compare({one: reached[one] for one in in_order}, observed, names,
+                     graph_tests=graph_tests, report_tests=report_tests)
+    if args.format == "json":
+        _print_comparison_json(args, report, result, observed, targets, reached)
+    else:
+        _print_comparison_text(args, report, result, observed, targets)
+    return None
+
+
+def _print_comparison_json(
+    args: argparse.Namespace, report: CoverageReport, result: Comparison, observed: Observed,
+    targets: Mapping[str, Mapping[str, Any]], reached: Mapping[str, set[str]],
+) -> None:
+    def entry(function: str) -> dict[str, Any]:
+        node = targets[function]
+        return {"id": function, "name": node["name"], "path": node["path"], "span": node["span"],
+                "reached_by": sorted(reached[function]),
+                "ran_by": sorted(observed.tests.get(function, ()))}
+
+    print(json.dumps(add_schema_envelope(
+        {"report": {"path": str(args.coverage_report), "tool": report.tool,
+                    "names_tests": bool(report.test_names),
+                    "functions_not_in_survey": observed.unmatched,
+                    "tests_not_in_survey": result.unknown_tests},
+         "test": args.test,
+         "summary": {key: len(getattr(result, key)) for key, _, _ in _COMPARED},
+         "pairs": {"ran": result.pairs_ran, "held_by_graph": result.pairs_held},
+         **{key: [entry(one) for one in getattr(result, key)[:args.top]]
+            for key, _, heading in _COMPARED if heading}},
+        view="observed-execution", schema_version=OBSERVED_EXECUTION_SCHEMA_VERSION),
+        indent=2, sort_keys=True))
+
+
+def _print_comparison_text(
+    args: argparse.Namespace, report: CoverageReport, result: Comparison, observed: Observed,
+    targets: Mapping[str, Mapping[str, Any]],
+) -> None:
+    title = "What ran, beside what tests reach in the graph"
+    print(f"{title}\n{'=' * len(title)}")
+    print(f"Report: {args.coverage_report} ({report.tool})")
+    if args.test is not None:
+        print(f"Test: {args.test}")
+    for key, line, _ in _COMPARED:
+        print(f"  {len(getattr(result, key)):6}  {line}")
+    if result.pairs_ran:
+        print(f"Of {result.pairs_ran} pairs of a test and a function it ran, the graph holds "
+              f"{result.pairs_held} ({100 * result.pairs_held / result.pairs_ran:.0f}%).")
+    for count, what in ((observed.unmatched, "functions"), (result.unknown_tests, "tests")):
+        if count:
+            print(f"{count} {what} of the report are not in the survey: "
+                  "left out, or the report is of another revision.")
+    limit = args.top or 20
+    for key, _, heading in _COMPARED:
+        found = getattr(result, key)
+        if not heading or not found:
+            continue
+        print(f"\n{heading}\n{'-' * len(heading)}")
+        for function in found[:limit]:
+            node = targets[function]
+            by = sorted(observed.tests.get(function, ())) if key == "ran_only" else []
+            print(f"  {node['path']}:{node['span']['start_line']}  {node['name']}()")
+            if by:  # the test's file without its folders: the JSON has the whole name
+                file, mark, rest = by[0].partition("::")
+                print(f"      ran in {file.rsplit('/', 1)[-1] if mark else file}{mark}{rest}"
+                      + (f" and {len(by) - 1} more" if by[1:] else ""))
+        if found[limit:]:
+            print(f"  ... and {len(found) - limit} more (--top N shows N)")
+
+
 @_restores_declaration
 def cmd_test_coverage(args: argparse.Namespace) -> int:
     """Estimate test coverage by analyzing which functions are called by tests.
@@ -119,7 +248,21 @@ def cmd_test_coverage(args: argparse.Namespace) -> int:
     - Most-called from tests: functions the most tests reach, ranked by
       tests per line of code
     - Cold spots: Functions not called by any tests (need coverage)
+
+    With ``--coverage-report`` it prints the comparison instead. Exit 2: the
+    flags do not go together, or the report cannot answer.
     """
+    wrong = _report_usage_error(args)
+    report: Optional[CoverageReport] = None
+    if wrong is None and getattr(args, "coverage_report", None) is not None:
+        try:
+            report = read_coverage_report(Path(args.coverage_report))
+        except CoverageReportError as error:
+            wrong = str(error)
+    if wrong is not None:
+        print(f"test-coverage: {wrong}", file=sys.stderr)
+        return 2
+
     repo_root = Path(args.path).resolve()
 
     # Get or run analysis (auto-runs if no cached results)
@@ -145,6 +288,13 @@ def cmd_test_coverage(args: argparse.Namespace) -> int:
     test_symbols, target_symbols, tests_per_target = tests_reaching(nodes, edges)
     if not target_symbols:
         print("No functions found to analyze.", file=sys.stderr)
+        return 0
+    if report is not None:
+        wrong = _print_comparison(
+            args, report, [nodes_by_id[one] for one in sorted(test_symbols)], target_symbols, tests_per_target)
+        if wrong is not None:
+            print(f"test-coverage: {wrong}", file=sys.stderr)
+            return 2
         return 0
 
     # Compute metrics

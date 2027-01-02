@@ -173,6 +173,10 @@ VIEW_NAMES = ("behavior_map", "compact", "tiered")
 # tool version). See the "Version Distinction" module docstring for the three
 # version axes.
 READ_VIEW_SCHEMA_VERSION = "0.1.0"
+
+# `hypergumbo test-coverage --coverage-report`: what ran beside what tests reach
+# in the graph. Another shape than `test-coverage`'s, so a view of its own.
+OBSERVED_EXECUTION_SCHEMA_VERSION = "0.1.0"
 # Version of the ``dead-code-maybe`` envelope. It has its own constant rather
 # than READ_VIEW_SCHEMA_VERSION because its wire shape evolves on its own;
 # bumping the shared placeholder instead would announce a new version for

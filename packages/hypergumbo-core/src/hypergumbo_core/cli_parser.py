@@ -1412,9 +1412,17 @@ Examples:
   hypergumbo test-coverage . --format json    # JSON output for tooling
   hypergumbo test-coverage . --top 10         # Top 10 hot/cold spots
   hypergumbo test-coverage . --max-tests 0    # Only show untested functions
+  hypergumbo test-coverage . --coverage-report coverage.json --test test_login
 
 Analyzes the call graph to estimate which functions are tested.
 Does NOT execute code - uses static analysis only.
+
+--coverage-report sets that estimate beside what ran: which functions ran
+though the graph has no way from a test to them (links it lacks), and which a
+test reaches that did not run. It reads coverage.py's JSON report and LCOV.
+To see which test ran what, with pytest and pytest-cov:
+  pytest --cov --cov-context=test && coverage json --show-contexts
+
 Language agnostic - works with any language hypergumbo supports.
 
 Recall caveat: empirical false-negative rate ~20% across
@@ -1461,6 +1469,18 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input.
         type=int,
         default=None,
         help="Limit output to top N hot/cold spots",
+    )
+    p_test_cov.add_argument(
+        "--coverage-report",
+        metavar="FILE",
+        default=None,
+        help="Compare with what ran: coverage.py's JSON report, or an LCOV file",
+    )
+    p_test_cov.add_argument(
+        "--test",
+        metavar="NAME",
+        default=None,
+        help="With --coverage-report: compare for this test only",
     )
     _add_minimal_argument(p_test_cov)
     p_test_cov.set_defaults(func=cmd_test_coverage)
