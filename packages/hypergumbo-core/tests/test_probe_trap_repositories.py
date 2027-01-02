@@ -649,7 +649,7 @@ class TestTheRootIsDeclaredBeforeAnythingStarts:
             "Path", "Call.exists", "difflib.get_close_matches", "sorted", "print",
             "Constant.join", "list", "parser.parse_args", "hasattr", "getattr",
             "parser.print_help", "isinstance", "_unresolvable_path",
-            "plugin_command", "plugin",
+            "plugin_command", "plugin", "argv.index", "len",
         }, above
 
     def _one_line(self, argv: "list[str]", capsys: Any) -> None:
