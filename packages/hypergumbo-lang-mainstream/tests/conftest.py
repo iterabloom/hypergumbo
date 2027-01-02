@@ -72,6 +72,10 @@ def _hg_installed_backends_off_for_shared_setup() -> "Iterator[None]":
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "0")
         patch.setenv("HYPERGUMBO_SCIP_PYTHON", "0")
+        patch.setenv("HYPERGUMBO_SCIP_GO", "0")
+        # A test's small repository is not refused on a machine short of memory
+        # (``memory_forecast``).
+        patch.setenv("HYPERGUMBO_FORCE_HEAVY", "1")
         patch.setattr("hypergumbo_core.backend_consent._installed", lambda _backend, _root: False)
         yield
 
@@ -92,6 +96,7 @@ def _hg_installed_backends_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "0")
     monkeypatch.setenv("HYPERGUMBO_SCIP_PYTHON", "0")
+    monkeypatch.setenv("HYPERGUMBO_SCIP_GO", "0")
     monkeypatch.setattr("hypergumbo_core.backend_consent._installed", lambda _backend, _root: False)
 
 

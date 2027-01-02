@@ -248,7 +248,7 @@ def test_the_rank_of_the_first_must_test_is_its_run_position() -> None:
 # ── end to end ───────────────────────────────────────────────────────────────
 
 def test_a_targeted_run_measures_every_package_and_keeps_edges_into_them(
-        tmp_path: Path) -> None:
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The change is in bed-core alone, yet the run that tests it measures
     every package and tells the index it did. A run that measured bed-core
     alone would, when folded, delete every edge its tests have into bed-app:
@@ -257,7 +257,12 @@ def test_a_targeted_run_measures_every_package_and_keeps_edges_into_them(
 
     A run that measured every package is also the only kind after which a
     test may be dropped.
+
+    Neither run is entered in the machine's list of runs, where a toy suite
+    would speak for the memory of a real one.
     """
+    machine = tmp_path / "machine"
+    monkeypatch.setenv("XDG_STATE_HOME", str(machine))
     root = bed.materialize(tmp_path / "bed")
     index = tmp_path / "index.sqlite"
     assert bed.run_smart_test(root, index, "--full").returncode == 0
@@ -293,6 +298,7 @@ def test_a_targeted_run_measures_every_package_and_keeps_edges_into_them(
             "WHERE rf.run = ?", (run_id,))}
         assert measured == {"bed-core", "bed-app"}
         assert test_cli in tests_running(conn, cli)
+    assert not machine.exists()
 
 
 def test_each_selection_stage_does_its_one_job(tmp_path: Path) -> None:
