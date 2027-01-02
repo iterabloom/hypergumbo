@@ -368,6 +368,7 @@
     "-x"
   ],
   "test-coverage": [
+    "--coverage-report",
     "--format",
     "--help",
     "--input",
@@ -375,6 +376,7 @@
     "--min-tests",
     "--minimal",
     "--path",
+    "--test",
     "--top",
     "-h"
   ],
