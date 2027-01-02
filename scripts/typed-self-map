@@ -57,7 +57,8 @@
 #     run of this script started by hand: only a pre-PR run announces itself.
 #   - It refuses a log directory inside the repository that git does not ignore: the logs
 #     would be part of the tree the map analyses.
-#   - It waits, for a bounded time, until 13 GB of memory is available, then refuses.
+#   - It waits, for a bounded time, until 13.9 GB of memory is available, then refuses. The map
+#     build writes down what it will take, as every run does, so a later run counts it.
 #   - It clears every HYPERGUMBO_* variable of the calling shell (another backend switched
 #     on there would make a map the scheduled suite does not make) and gives the build a
 #     results cache of its own.
@@ -185,14 +186,18 @@ fi
 
 # 3. Memory: a bounded wait, then a refusal. The figure is a reading at the start; the lock
 # above is what keeps this checkout's own runs from starting later.
-NEED_MB=13000
+# NEED_MB is this map's measured peak (WI-dulon's record: 13,353 MB) and the 512 MB the run's own
+# guard keeps free. What the other runs going will still take is not available.
+NEED_MB=13900
 WAIT=${TYPED_SELF_MAP_WAIT:-900}
 MEMINFO=${TYPED_SELF_MAP_MEMINFO:-/proc/meminfo}
 waited=0
 while :; do
   avail=$(awk '/^MemAvailable:/ { printf "%d", $2/1024 }' "$MEMINFO" 2>/dev/null)
+  spoken=$("$PY" -m hypergumbo_core.memory_reservations spoken 2>/dev/null)
+  [[ "$spoken" =~ ^[0-9]+$ ]] && avail=$((${avail:-0} - spoken))
   [ "${avail:-0}" -ge $NEED_MB ] && break
-  [ "$waited" -ge "$WAIT" ] && not_run "${avail:-0} MB of memory available after ${waited} s, $NEED_MB needed; free the machine and run it again"
+  [ "$waited" -ge "$WAIT" ] && not_run "${avail:-0} MB of memory available (${spoken:-0} MB more is spoken for by other runs) after ${waited} s, $NEED_MB needed; free the machine and run it again"
   sleep 30; waited=$((waited + 30))
 done
 

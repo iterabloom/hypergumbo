@@ -92,7 +92,8 @@ How to use — the full wrapper inventory, by zone:
   tool whether it is installed and at what version.
 - **user_state** — :func:`user_state_write`, the per-user decisions under
   ``$XDG_STATE_HOME/hypergumbo/``: trust grants, in-repo catalogue grants and
-  the repo-tier offer's answer (INV-kuroj).
+  the repo-tier offer's answer (INV-kuroj); and :func:`user_state_update`, the
+  file the user's runs share to say what memory they will take.
 - **user_config** — the catalogue home (``$XDG_CONFIG_HOME/hypergumbo/``, or
   the directory ``--home`` names): :func:`user_config_mkdir` /
   :func:`user_config_write`, which ``init-catalogs`` seeds it through and the
@@ -148,6 +149,7 @@ import shutil
 import stat
 # The repo_inspection zone below is built on this; see its section header.
 import subprocess  # nosec B404
+import time
 from contextlib import contextmanager
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
@@ -1492,6 +1494,39 @@ def user_state_write(path: Path, content: str, *, private: bool) -> None:
         path.touch(mode=0o600)
         path.chmod(0o600)
     path.write_text(content, encoding="utf-8")
+
+
+def user_state_update(path: Path, change: Callable[[str], str], *, patience_s: float = 2.0) -> None:
+    """Replace a file under ``$XDG_STATE_HOME/hypergumbo/`` by ``change`` of its text.
+
+    SAFETY ZONE: ``user_state``. For a file several processes write
+    (``memory_reservations``): one at a time, under a lock on ``<path>.lock``,
+    and whole, so a reader never meets half of one. ``change`` is given ``""``
+    for a file that is not there; what it raises is passed on and the file
+    stays as it was. ``0o600``, since it names what the user analyses.
+
+    Raises ``TimeoutError`` when the lock is not free within ``patience_s``,
+    and ``ImportError`` where there is no ``fcntl``.
+    """
+    import fcntl
+
+    _safety_zone_barrier()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    give_up = time.monotonic() + patience_s
+    with open(os.open(f"{path}.lock", os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > give_up:
+                    raise TimeoutError(f"{path} is in use") from None
+                time.sleep(0.02)
+        changed = change(path.read_text(encoding="utf-8") if path.exists() else "")
+        scratch = path.with_name(f"{path.name}.tmp")
+        scratch.touch(mode=0o600)
+        scratch.write_text(changed, encoding="utf-8")
+        os.replace(scratch, path)
 
 
 def user_config_mkdir(path: Path, *, mode: int = 0o777) -> None:

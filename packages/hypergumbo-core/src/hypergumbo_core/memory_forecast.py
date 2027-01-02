@@ -31,6 +31,11 @@ command line ends with its exit code 75, and a caller of ``run_survey`` or
 type checker is never left out to make a run fit: whoever asked for one would
 believe it had run.
 
+OTHER RUNS. What the user's other runs will still take counts as gone
+(``memory_reservations``). A run that one of them keeps out is told which one.
+With ``--wait-for-memory``, or ``HYPERGUMBO_WAIT_FOR_MEMORY=1``, it waits for
+that run instead; a run that would not fit alone either is refused at once.
+
 NOT KNOWN, and so not refused: a machine whose free memory cannot be read (not
 Linux). NOT MEASURED: scip-go, scip-java and rust-analyzer, which are counted
 like the two that were; the reading of a supplied index; a number of
@@ -41,15 +46,24 @@ from __future__ import annotations
 
 import math
 import os
+import sys
+import time
 from pathlib import Path
 from statistics import NormalDist
-from typing import Collection, Iterable, NamedTuple, Optional
+from typing import Callable, Collection, Iterable, List, NamedTuple, Optional, Sequence
 
-from . import memory_headroom
+from . import memory_reservations
 from .memory_headroom import MemoryPressureError, format_headroom
+from .memory_reservations import InTheWay
 
 #: Runs whatever the estimate says, for a caller with no command line.
 FORCE_ENV_VAR = "HYPERGUMBO_FORCE_HEAVY"
+
+#: Waits for another run of hypergumbo that is in the way.
+WAIT_ENV_VAR = "HYPERGUMBO_WAIT_FOR_MEMORY"
+
+#: How often a waiting run looks again, in seconds.
+WAIT_S = 5.0
 
 #: The chance of running out from which a run is refused.
 REFUSE_AT = 0.10
@@ -65,6 +79,9 @@ _CHECKED: "dict[str, tuple[str, ...]]" = {
 
 #: What a type checker takes for a megabyte of source, where it is not 260.
 _MB_PER_MB = {"scip_typescript": 170}
+
+#: The passes that start one.
+TYPE_CHECKERS = frozenset(_CHECKED)
 
 #: Measured peak / estimate of whole surveys, without and with type checkers.
 _MEASURED: "dict[bool, tuple[float, ...]]" = {
@@ -98,6 +115,8 @@ class Forecast(NamedTuple):
     checkers: "tuple[str, ...]"
     #: The estimate without them.
     without_checkers_mb: int
+    #: The other runs, when this one would fit if they were not there.
+    in_the_way: "tuple[InTheWay, ...]" = ()
 
 
 class RunWouldNotFitError(MemoryPressureError):
@@ -119,6 +138,9 @@ def _explained(forecast: Forecast) -> str:
         f"  It can use {format_headroom(forecast.room_mb)}; most runs of this size need "
         f"{format_headroom(int(low))} to {format_headroom(int(high))}"
         + (f", most of it for {checkers}." if checkers else "."),
+        *(f"  In the way: {other}; it may still take {format_headroom(other.untaken_mb)}."
+          for other in forecast.in_the_way),
+        *([f"  To wait for it: --wait-for-memory, or {WAIT_ENV_VAR}=1."] if forecast.in_the_way else []),
         f"  To run it anyway: --force-heavy, or {FORCE_ENV_VAR}=1.",
     ]
     if checkers and forecast.without_checkers_mb < forecast.room_mb:
@@ -186,42 +208,124 @@ def estimate_mb(
         _MB_PER_MB.get(name, 260) * size for name, size in checked_mb.items()))
 
 
-def forecast(
-    files: Iterable[Path], backends: Collection[str], *, max_files: Optional[int] = None,
-) -> Optional[Forecast]:
-    """What a run over ``files`` with these type checkers needs; None when the
-    free memory is not known. ``max_files`` bounds the analyzers, not the
-    checkers."""
-    available = memory_headroom.available_memory_mb()
-    if available is None:
-        return None
+class _Need(NamedTuple):
+    """What the sizes of a run's files say it needs."""
+
+    source_mb: float
+    checked_mb: float
+    checkers: "tuple[str, ...]"
+    without_checkers_mb: float
+    estimate_mb: float
+
+
+def _need(files: Iterable[Path], backends: Collection[str], max_files: Optional[int]) -> _Need:
     files = list(files)
     whole = _source_mb(files, None)
     by_checker = {
         name: sum(whole.get(language, 0.0) for language in _CHECKED[name])
         for name in sorted(backends)
     }
-    checkers = tuple(name for name, size in by_checker.items() if size)
     source = whole if max_files is None else _source_mb(files, max_files)
-    plain, needed = estimate_mb(source, by_checker)
-    room = max(0, available - max(0, memory_headroom.MIN_AVAILABLE_MB))
+    checked = sum(by_checker.values())
+    return _Need(
+        sum(source.values()), checked, tuple(name for name, size in by_checker.items() if size),
+        *estimate_mb(source, by_checker))
+
+
+def _against(need: _Need, others: Sequence[InTheWay]) -> Optional[Forecast]:
+    """The need beside what is free and what ``others`` will take."""
+    rooms = memory_reservations.room_mb(others)
+    if rooms is None:
+        return None
+    chance, alone = (
+        chance_of_running_out(need.estimate_mb, mb, checkers=bool(need.checkers))
+        for mb in rooms)
     return Forecast(
-        estimate_mb=round(needed), room_mb=room,
-        chance=chance_of_running_out(needed, room, checkers=bool(checkers)),
-        checkers=checkers, without_checkers_mb=round(plain))
+        estimate_mb=round(need.estimate_mb), room_mb=rooms[0], chance=chance,
+        checkers=need.checkers, without_checkers_mb=round(need.without_checkers_mb),
+        in_the_way=tuple(others) if chance >= REFUSE_AT > alone else ())
+
+
+def forecast(
+    files: Iterable[Path], backends: Collection[str], *, max_files: Optional[int] = None,
+    others: Sequence[InTheWay] = (),
+) -> Optional[Forecast]:
+    """What a run over ``files`` with these type checkers needs; None when the
+    free memory is not known. ``max_files`` bounds the analyzers, not the
+    checkers; ``others`` are the runs beside it."""
+    return _against(_need(files, backends, max_files), others)
+
+
+def _asked_for(variable: str) -> bool:
+    from .backend_selection import TRUTHY_VALUES
+
+    return os.environ.get(variable, "").strip().lower() in TRUTHY_VALUES
+
+
+def _say(line: str) -> None:
+    print(f"hypergumbo: {line}", file=sys.stderr)
+
+
+def _settled(
+    decide: "Callable[[List[InTheWay]], memory_reservations.Entry]", sleep: Optional[Callable[[float], None]],
+) -> bool:
+    """``settle(decide)``, asked again while another run is in the way, when
+    there is a ``sleep`` to wait with."""
+    waited = False
+    while True:
+        try:
+            written = memory_reservations.settle(decide)
+        except RunWouldNotFitError as refused:
+            if sleep is None or not refused.forecast.in_the_way:
+                raise
+            if not waited:
+                _say("waiting for memory. " + "; ".join(str(one) for one in refused.forecast.in_the_way))
+            waited = True
+            sleep(WAIT_S)
+        else:
+            if waited:
+                _say("there is room now: starting")
+            return written
+
+
+def why_not_now(repo_root: Path) -> "tuple[Optional[str], Optional[Forecast]]":
+    """Why a survey of ``repo_root`` would be refused now, None when it would
+    not be, and the forecast. For a script that starts many: nothing is run
+    and nothing is written down."""
+    from .backend_selection import resolved_backend_set
+    from .discovery import DEFAULT_EXCLUDES, FileIndex
+
+    files = FileIndex.build(repo_root, excludes=list(DEFAULT_EXCLUDES)).all_files()
+    seen = forecast(
+        files, resolved_backend_set(repo_root=repo_root), others=memory_reservations.others_going())
+    return (_explained(seen) if seen is not None and seen.chance >= REFUSE_AT else None), seen
 
 
 def refuse_if_too_heavy(
     repo_root: Path, files: Iterable[Path], *, max_files: Optional[int] = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     """Raise :class:`RunWouldNotFitError` when the run would probably run out
-    of memory, unless the user said to run it anyway."""
-    from .backend_selection import TRUTHY_VALUES, resolved_backend_set
+    of memory, unless the user said to run it anyway; else write down what it
+    will take, for the runs that come after (``memory_reservations``)."""
+    from .backend_selection import resolved_backend_set
     from .supplied_index import supplied_backends
 
-    if os.environ.get(FORCE_ENV_VAR, "").strip().lower() in TRUTHY_VALUES:
-        return
     launched = set(resolved_backend_set(repo_root=repo_root)) - supplied_backends(repo_root)
-    seen = forecast(files, launched, max_files=max_files)
-    if seen is not None and seen.chance >= REFUSE_AT:
-        raise RunWouldNotFitError(seen)
+    need = _need(files, launched, max_files)
+    entry = memory_reservations.entry_for_this_process(
+        f"hypergumbo on {repo_root.resolve()}",
+        round(need.estimate_mb) if need.checkers else 0, round(need.without_checkers_mb))
+    forced = _asked_for(FORCE_ENV_VAR)
+
+    def decide(others: List[InTheWay]) -> memory_reservations.Entry:
+        seen = _against(need, others)
+        if seen is not None and seen.chance >= REFUSE_AT and not forced:
+            raise RunWouldNotFitError(seen)
+        return entry
+
+    written = _settled(decide, sleep if _asked_for(WAIT_ENV_VAR) else None)
+    memory_reservations.held(entry, {
+        "source_mb": round(need.source_mb, 2), "checked_mb": round(need.checked_mb, 2),
+        "checkers": list(need.checkers), "estimate_mb": round(need.estimate_mb),
+        "processors": os.cpu_count()}, written=written)

@@ -1378,6 +1378,78 @@ modules:
         entry); not yet checked by the owner. For the relay''s store: ZONE QUESTION: no zone
         describes a relay operator''s store or its listening socket; user_out is the nearest
         (the directory the operator named with --repo).'
+    - function: user_state_update
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      zone: user_state
+      commands:
+      - <analysis>
+      purpose: 'user_state wrapper: $XDG_STATE_HOME/hypergumbo/runs.json (what each run that is
+        going expects to take, for the runs that start after it) and finished_runs.jsonl (sizes
+        and durations of the last 500, no names), replaced whole under a lock file, 0600'
+      note: agent-reviewed 2027-01-02 (Claude, from the code as written with this entry); not
+        yet checked by the owner.
+    - function: user_state_update
+      primitive: '*.touch'
+      family: fs_write
+      count: 1
+      zone: user_state
+      commands:
+      - <analysis>
+      purpose: 'user_state wrapper: $XDG_STATE_HOME/hypergumbo/runs.json (what each run that is
+        going expects to take, for the runs that start after it) and finished_runs.jsonl (sizes
+        and durations of the last 500, no names), replaced whole under a lock file, 0600'
+      note: agent-reviewed 2027-01-02 (Claude, from the code as written with this entry); not
+        yet checked by the owner.
+    - function: user_state_update
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      zone: user_state
+      commands:
+      - <analysis>
+      purpose: 'user_state wrapper: $XDG_STATE_HOME/hypergumbo/runs.json (what each run that is
+        going expects to take, for the runs that start after it) and finished_runs.jsonl (sizes
+        and durations of the last 500, no names), replaced whole under a lock file, 0600'
+      note: agent-reviewed 2027-01-02 (Claude, from the code as written with this entry); not
+        yet checked by the owner.
+    - function: user_state_update
+      primitive: builtins.open[w]
+      family: fs_write
+      count: 1
+      zone: user_state
+      commands:
+      - <analysis>
+      purpose: 'user_state wrapper: $XDG_STATE_HOME/hypergumbo/runs.json (what each run that is
+        going expects to take, for the runs that start after it) and finished_runs.jsonl (sizes
+        and durations of the last 500, no names), replaced whole under a lock file, 0600'
+      note: agent-reviewed 2027-01-02 (Claude, from the code as written with this entry); not
+        yet checked by the owner.
+    - function: user_state_update
+      primitive: os.open
+      family: fs_write
+      count: 1
+      zone: user_state
+      commands:
+      - <analysis>
+      purpose: 'user_state wrapper: $XDG_STATE_HOME/hypergumbo/runs.json (what each run that is
+        going expects to take, for the runs that start after it) and finished_runs.jsonl (sizes
+        and durations of the last 500, no names), replaced whole under a lock file, 0600'
+      note: agent-reviewed 2027-01-02 (Claude, from the code as written with this entry); not
+        yet checked by the owner.
+    - function: user_state_update
+      primitive: os.replace
+      family: fs_write
+      count: 1
+      zone: user_state
+      commands:
+      - <analysis>
+      purpose: 'user_state wrapper: $XDG_STATE_HOME/hypergumbo/runs.json (what each run that is
+        going expects to take, for the runs that start after it) and finished_runs.jsonl (sizes
+        and durations of the last 500, no names), replaced whole under a lock file, 0600'
+      note: agent-reviewed 2027-01-02 (Claude, from the code as written with this entry); not
+        yet checked by the owner.
     - function: user_state_write
       primitive: '*.chmod'
       family: fs_write

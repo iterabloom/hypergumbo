@@ -718,11 +718,14 @@ done
 if [[ "$HAS_N_FLAG" == "false" ]] && ! is_in_container; then
     # Memory-aware parallelism: each pytest worker can use ~2 GB during
     # analysis-heavy tests.  Cap workers so total doesn't exceed available
-    # memory minus 2 GB headroom for OS/other processes.
+    # memory minus 2 GB headroom for OS/other processes, and minus what the
+    # surveys and test runs already going will still take (WI-dulon).
     NCPU=$(nproc 2>/dev/null || echo 4)
     AVAIL_MB=999999
     if [[ -f /proc/meminfo ]]; then
         AVAIL_MB=$(awk '/^MemAvailable:/ { printf "%d", $2/1024 }' /proc/meminfo)
+        SPOKEN_MB=$(python3 -m hypergumbo_core.memory_reservations spoken 2>/dev/null || true)
+        [[ "$SPOKEN_MB" =~ ^[0-9]+$ ]] && AVAIL_MB=$(( AVAIL_MB - SPOKEN_MB ))
     fi
     HEADROOM_MB=2048
     PER_WORKER_MB=2048
@@ -1604,6 +1607,24 @@ dist_args_for_run() {
     fi
 }
 
+# What this run will take, for a survey or another test run that starts while it
+# goes (hypergumbo_core.memory_reservations; the entry ends with this process).
+# 1,750 MB a worker: whole runs recorded here peaked at 8,000 to 10,800 MB on 6.
+# A run of fewer files than workers is counted by its files.
+hold_memory_for_the_tests() {
+    local workers=1 files
+    case " $* " in
+        *" -n auto "*) workers=$(nproc 2>/dev/null || echo 4) ;;
+        *" -n "*) workers=$(printf '%s\n' "$@" | awk 'last == "-n" { n = $0 } { last = $0 } END { print n }') ;;
+    esac
+    [[ "$workers" =~ ^[0-9]+$ ]] || return 0
+    files=$(printf '%s\n' "$@" | tr ' ' '\n' | grep -cE '(^|/)tests?/' || true)
+    [[ "$files" -gt 0 ]] && [[ "$files" -lt "$workers" ]] && [[ " $* " == *".py"* ]] && workers=$files
+    [[ "$workers" -lt 1 ]] && workers=1
+    python3 -m hypergumbo_core.memory_reservations hold "$$" "$((workers * 1750))" \
+        "a test run in ${REPO_ROOT:-$PWD}" > /dev/null 2>&1 || true
+}
+
 run_pytest() {
     local test_targets="$1"
     shift
@@ -1788,6 +1809,11 @@ run_pytest() {
             local pytest_start_s=$remote_start_s
         else
             local pytest_start_s=$SECONDS
+            # Tests drive this function alone; then there is nothing to call.
+            if declare -F hold_memory_for_the_tests > /dev/null; then
+                # shellcheck disable=SC2086
+                hold_memory_for_the_tests $test_targets "${extra_args[@]}"
+            fi
             ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} env -u FORCE_COLOR -u COLORTERM PYTHONPATH="$plugin_path" pytest $test_targets "${COV_PATHS[@]}" --junit-xml="$JUNIT_XML" "${extra_args[@]}" > "$PYTEST_LOG" 2>&1 || exit_code=$?
         fi
         # Corrective re-derivation: these may only ESCALATE to failure, never

@@ -99,7 +99,7 @@ def _env(tmp_path: Path, available_mb: int = 20000, **env: str) -> dict[str, str
     full_env = {k: v for k, v in os.environ.items()
                 if not k.startswith(("HYPERGUMBO_", "TYPED_SELF_MAP_"))
                 and k not in ("PYTHONPATH", "HF_HOME", "HG_GRAPH_REBUILD_DIR")}
-    full_env.update(CALLS=str(calls), XDG_CACHE_HOME=str(tmp_path / "xdg"),
+    full_env.update(CALLS=str(calls), XDG_CACHE_HOME=str(tmp_path / "xdg"), XDG_STATE_HOME=str(tmp_path / "state"),
                     TYPED_SELF_MAP_MEMINFO=str(meminfo), TYPED_SELF_MAP_WAIT="0", **env)
     return full_env
 
@@ -178,13 +178,13 @@ def test_a_package_that_resolves_outside_the_checkout_is_refused(tmp_path: Path)
 
 
 def test_too_little_memory_is_a_refusal_before_anything_starts(tmp_path: Path) -> None:
-    rc, verdict, calls = _run(_repo(tmp_path), tmp_path, available_mb=12999)
+    rc, verdict, calls = _run(_repo(tmp_path), tmp_path, available_mb=13899)
     assert rc == 2, verdict
-    assert "12999 MB" in verdict and "13000 needed" in verdict
+    assert "13899 MB" in verdict and "13900 needed" in verdict
     assert not calls
     assert not list((tmp_path / "xdg" / "hypergumbo-typed-self-map").iterdir()), \
         "a refusal leaves nothing on disk"
-    rc, verdict, calls = _run(_repo(tmp_path / "b"), tmp_path, available_mb=13000)  # control
+    rc, verdict, calls = _run(_repo(tmp_path / "b"), tmp_path, available_mb=13900)  # control
     assert rc == 0 and calls, verdict
 
 

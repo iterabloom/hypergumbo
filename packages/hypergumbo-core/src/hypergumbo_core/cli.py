@@ -1107,14 +1107,17 @@ def _main(argv: Optional[List[str]]) -> int:
         debug_flag = True
         argv = [a for a in argv if a != "--debug"]
 
-    # --force-heavy, in any position, is the environment variable a caller
-    # with no command line sets (``memory_forecast``).
+    # --force-heavy and --wait-for-memory, in any position, are the environment
+    # variables a caller with no command line sets (``memory_forecast``).
     options = argv[:argv.index("--")] if "--" in argv else argv
-    if "--force-heavy" in options:
-        from .memory_forecast import FORCE_ENV_VAR
+    for flag in ("--force-heavy", "--wait-for-memory"):
+        if flag in options:
+            from .memory_forecast import FORCE_ENV_VAR, WAIT_ENV_VAR
 
-        os.environ[FORCE_ENV_VAR] = "1"
-        argv = [a for a in options if a != "--force-heavy"] + argv[len(options):]
+            os.environ[FORCE_ENV_VAR if flag == "--force-heavy" else WAIT_ENV_VAR] = "1"
+            rest = argv[len(options):]
+            options = [a for a in options if a != flag]
+            argv = options + rest
 
     # Accept --backend in any position and translate it to the backend env
     # var the gate reads (e.g. HYPERGUMBO_RUST_ANALYZER; WI-vozof). The gate

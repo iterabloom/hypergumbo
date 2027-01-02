@@ -37,7 +37,7 @@ Import points:
 from __future__ import annotations
 
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -52,7 +52,9 @@ from ..ir import (
     _compute_usage_context_id, _default_config_fingerprint, compute_config_fingerprint,
 )
 from ..limits import Limits
+from ..memory_forecast import TYPE_CHECKERS
 from ..memory_headroom import MemoryPressureError
+from ..memory_reservations import checkers_done, released_at_the_end
 from ..pass_silence import (
     NO_CANDIDATE_FILES,
     UNREPORTED,
@@ -485,6 +487,24 @@ def _refuse_if_too_heavy(repo_root: Path, max_files: int | None) -> None:
     refuse_if_too_heavy(repo_root, index.all_files(), max_files=max_files)
 
 
+def _tell_when_the_type_checkers_end(running: "list[Future[Any]]") -> None:
+    """The run needs less memory from then on (``memory_reservations``)."""
+    left = len(running)
+    lock = threading.Lock()
+
+    def one_ended(_future: "Future[Any]") -> None:
+        nonlocal left
+        with lock:
+            left -= 1
+            last = left == 0
+        if last:
+            checkers_done()
+
+    for future in running:
+        future.add_done_callback(one_ended)
+
+
+@released_at_the_end
 def run_all_analyzers(
     repo_root: Path,
     max_files: int | None = None,
@@ -573,6 +593,8 @@ def run_all_analyzers(
                 file_budget=max_files, **kwargs,
             )
             futures[future] = analyzer
+        _tell_when_the_type_checkers_end(
+            [future for future, analyzer in futures.items() if analyzer.name in TYPE_CHECKERS])
 
         # Collected in SUBMISSION order (the registry's: priority, then
         # name), never in the order the threads finish. ``all_symbols``,

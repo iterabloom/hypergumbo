@@ -168,6 +168,14 @@ For help on ALL commands:   hypergumbo --help --all"""
         ),
     )
     p.add_argument(
+        "--wait-for-memory",
+        action="store_true",
+        help=(
+            "When another run of hypergumbo holds the memory this one needs, "
+            "wait for it instead of refusing to start."
+        ),
+    )
+    p.add_argument(
         "--backend",
         choices=list(BACKEND_CHOICES),
         default=None,

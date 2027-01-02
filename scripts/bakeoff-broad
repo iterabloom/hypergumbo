@@ -324,31 +324,6 @@ def save_state(state: BakeoffState):
 # Memory safety: prevent OOM/swap thrashing from large analyses
 # ---------------------------------------------------------------------------
 
-MIN_AVAILABLE_MEMORY_MB = int(os.environ.get("BAKEOFF_MIN_MEMORY_MB", "4096"))
-
-# Shared memory profile store with bakeoff-deep
-_MEMORY_PROFILE_PATH = os.path.join(
-    os.path.expanduser("~"), "hypergumbo_lab_notebook", "memory_profiles.json",
-)
-
-
-def _load_memory_profiles() -> dict:
-    try:
-        with open(_MEMORY_PROFILE_PATH) as f:
-            return json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-
-def _get_estimated_memory_mb(repo_name: str, repo_size_mb: float) -> int:
-    profiles = _load_memory_profiles()
-    entries = profiles.get(repo_name, [])
-    if entries:
-        max_observed = max(e.get("memory_used_mb", 0) for e in entries)
-        return max(512, int(max_observed * 1.2))
-    return max(512, int(repo_size_mb * 20))
-
-
 def get_memory_snapshot() -> dict:
     """Return a memory snapshot dict from /proc/meminfo.
 
@@ -376,38 +351,24 @@ def get_memory_snapshot() -> dict:
     return snap
 
 
-def check_memory_before_analysis(
-    repo_name: str,
-    repo_size_mb: float,
-    min_mb: int = MIN_AVAILABLE_MEMORY_MB,
-) -> tuple[str | None, dict]:
-    """Check if enough memory is available to analyze a repo.
+def check_memory_before_analysis(repo_name: str, repo_path: str) -> tuple[str | None, dict]:
+    """Why ``repo_path`` cannot be analyzed now, or None, and a memory snapshot.
 
-    The check is *proportional* to repo size — small repos can run with
-    less free memory than large ones.  No flat floor is enforced beyond
-    the estimated need + 1 GB headroom.
-
-    Returns (skip_reason_or_None, memory_snapshot).  Snapshot is always
-    returned for data collection.
+    The answer is hypergumbo's own (``memory_forecast.why_not_now``), which
+    the run itself would give: asked here so that the repository is recorded
+    as skipped, not as failed. ``HYPERGUMBO_FORCE_HEAVY=1`` runs it anyway.
     """
+    from hypergumbo_core.memory_forecast import FORCE_ENV_VAR, why_not_now
+
     snap = get_memory_snapshot()
-    available_mb = snap.get("available_mb", 999999)
-
-    estimated_need_mb = _get_estimated_memory_mb(repo_name, repo_size_mb)
-    required_mb = estimated_need_mb + 1024  # + 1 GB headroom
-
-    snap["required_mb"] = required_mb
-    snap["estimated_need_mb"] = estimated_need_mb
-    snap["repo_size_mb"] = round(repo_size_mb, 1)
-
-    if available_mb < required_mb:
-        reason = (
-            f"Skipping {repo_name}: {available_mb} MB available, "
-            f"need ~{required_mb} MB (repo {repo_size_mb:.0f} MB + 1 GB headroom). "
-            f"Set BAKEOFF_MIN_MEMORY_MB to override."
-        )
-        return reason, snap
-    return None, snap
+    why, seen = why_not_now(Path(repo_path))
+    if seen is not None:
+        snap["estimated_need_mb"] = seen.estimate_mb
+        snap["room_mb"] = seen.room_mb
+        snap["chance_of_running_out"] = round(seen.chance, 2)
+    if why is None or os.environ.get(FORCE_ENV_VAR):
+        return None, snap
+    return f"Skipping {repo_name}: {why}", snap
 
 
 def run_cmd(cmd: list, cwd: str = None, timeout: int = 600) -> tuple:
@@ -847,8 +808,7 @@ def cmd_run(args):
                 start_time = time.time()
 
                 # Memory safety check
-                repo_size_mb = get_dir_size(repo_path) / (1024 * 1024)
-                skip_reason, mem_snap = check_memory_before_analysis(repo_name, repo_size_mb)
+                skip_reason, mem_snap = check_memory_before_analysis(repo_name, repo_path)
                 # Always log memory snapshot for data collection
                 with open(os.path.join(repo_out, "memory.json"), "w") as f:
                     json.dump({"pre_analysis": mem_snap, "skipped": skip_reason is not None}, f, indent=2)
@@ -922,8 +882,7 @@ def cmd_run(args):
         start_time = time.time()
 
         # Memory safety check
-        repo_size_mb = get_dir_size(repo_path) / (1024 * 1024)
-        skip_reason, mem_snap = check_memory_before_analysis(repo_name, repo_size_mb)
+        skip_reason, mem_snap = check_memory_before_analysis(repo_name, repo_path)
         with open(os.path.join(repo_out, "memory.json"), "w") as f:
             json.dump({"pre_analysis": mem_snap, "skipped": skip_reason is not None}, f, indent=2)
         if skip_reason:

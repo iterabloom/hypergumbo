@@ -144,6 +144,7 @@ from ..ir import (
     deduplicate_edges,
 )
 from ..linkers.registry import LinkerContext, run_all_linkers
+from ..memory_reservations import released_at_the_end
 from ..metrics import compute_metrics
 from ..noise_filter import is_noise_symbol
 from ..partial_install_warnings import check_partial_install_warnings
@@ -471,6 +472,7 @@ def _record_post_pass(
 
 
 @_releases_file_index
+@released_at_the_end
 @run_status.reports_run
 def run_survey(
     repo_root: Path,
