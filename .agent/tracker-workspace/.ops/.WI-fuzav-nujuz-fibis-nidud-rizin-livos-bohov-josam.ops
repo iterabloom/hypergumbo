@@ -18,3 +18,12 @@
     pr_ref:  # 472f
     description: "JavaScript: five ':unresolved' edge targets are still hand-built f-strings in js_ts.py (about lines 3320, 6542, 6567, 6814, 6905), outside make_unresolved_edge (which since PR 3 mints through make_symbol_id). No colon or empty-slot case was measured for them. Also a bare 'npm:' / 'node:' specifier gives hint 'external' but js_ts.py:3311 builds ExternalRef(module_path=\"external\").\n\nCLOSE WHEN each site mints through the factory (scripts/check-id-construction then sees them) and a fixture with a colon-bearing callee name gives a parseable id.\n\nFound by the PR 3 (stable-id v16) WI-rozod/WI-zolat build, 2026-11-19; evidence ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr3/rozod/RESULTS.md (Residuals)."  # 472f
     fields: {}  # 472f
+- op: update  # 9e0a
+  at: '2027-01-02T01:40:14Z'  # 9e0a
+  by: agent  # 9e0a
+  actor: jgstern_agent  # 9e0a
+  clock: 2  # 9e0a
+  nonce: 9e0a  # 9e0a
+  set: {}  # 9e0a
+  add:  # 9e0a
+    tags: [splitting_hairs]  # 9e0a

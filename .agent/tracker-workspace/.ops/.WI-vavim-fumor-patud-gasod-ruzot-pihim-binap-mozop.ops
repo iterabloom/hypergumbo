@@ -18,3 +18,12 @@
     pr_ref:  # dd96
     description: "Go: a parameter written b chan <- int makes the analyzer emit spurious function symbols named chan and int.\n\nFound by PR 3 agent 7 while proving the layout fix on Go (~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr3/agent7/RESULTS.md R8). Not investigated: cause (likely tree-sitter-go error recovery on the spaced send-only channel type) or frequency in real trees."  # dd96
     fields: {}  # dd96
+- op: update  # 4a08
+  at: '2027-01-02T01:41:22Z'  # 4a08
+  by: agent  # 4a08
+  actor: jgstern_agent  # 4a08
+  clock: 2  # 4a08
+  nonce: 4a08  # 4a08
+  set: {}  # 4a08
+  add:  # 4a08
+    tags: [splitting_hairs]  # 4a08

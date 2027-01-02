@@ -56,3 +56,12 @@
   clock: 6  # f5aa
   nonce: f5aa  # f5aa
   message: "Measured while building receiver origins (PR #2538): java.py's _qualify_receiver_type returns an import before it checks for a project class, so a project class the caller imports was written into the module slot; 835 of the 842 external_potential I/O chains that disappeared on jedis had a repository class there. Fixed by that PR only for a receiver typed from an origin; still so for a declared local or parameter of a project type written as an imported dotted name (how many remain: not counted)."  # f5aa
+- op: update  # 5d41
+  at: '2027-01-02T01:40:37Z'  # 5d41
+  by: agent  # 5d41
+  actor: jgstern_agent  # 5d41
+  clock: 7  # 5d41
+  nonce: 5d41  # 5d41
+  set: {}  # 5d41
+  add:  # 5d41
+    tags: [splitting_hairs]  # 5d41

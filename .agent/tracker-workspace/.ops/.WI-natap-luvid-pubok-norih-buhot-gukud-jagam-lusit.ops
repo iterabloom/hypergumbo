@@ -21,3 +21,12 @@
     pr_ref:  # 7910
     description: "Found by the 2026-12-15 docstring staleness audit (dev e71bcc2fd): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12152026/review and verify). Corpus impact not measured. REPRO: a file with only `class Builder<T> { public Builder() {} }` and `new Builder()` elsewhere gives `instantiates -> Builder (type_arity 1)` plus `calls -> Builder.Builder:constructor`, resolved_by=same_file. With `Policy` and `Policy<T>` both declaring constructors, `new Policy<int,string>()` becomes a stub whose candidates are both wrong-arity constructors. MECHANISM: csharp.py ~4010-4027: `of_arity` is empty, and the `_builds` guard clears `ctor` only when a holder of the written arity exists, so the name lookup's pick stands. The module docstring says a construction binds only a type \"of the type arity it writes (``_builds``)\" (intent). EXTENT: constructions `new T(...)` with a type argument count no declared type has. CLOSE WHEN: the REPRO's `new Builder()` binds no Builder<T> type or constructor, and `new Policy<int,string>()` lists no wrong-arity candidate. r09, v07."  # 7910
     fields: {}  # 7910
+- op: update  # 72c2
+  at: '2027-01-02T01:40:51Z'  # 72c2
+  by: agent  # 72c2
+  actor: jgstern_agent  # 72c2
+  clock: 2  # 72c2
+  nonce: 72c2  # 72c2
+  set: {}  # 72c2
+  add:  # 72c2
+    tags: [splitting_hairs]  # 72c2

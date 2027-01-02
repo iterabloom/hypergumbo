@@ -1,0 +1,27 @@
+- op: create  # 52cf
+  at: '2027-01-01T19:43:27Z'  # 52cf
+  by: agent  # 52cf
+  actor: jgstern_agent  # 52cf
+  clock: 1  # 52cf
+  nonce: 52cf  # 52cf
+  data:  # 52cf
+    kind: work_item  # 52cf
+    title: "A JavaScript callback that starts mid-line gets the fingerprint of the closing semicolon"  # 52cf
+    status: todo_hard  # 52cf
+    priority: 2  # 52cf
+    parent:  # 52cf
+    tags:  # 52cf
+    - fingerprint  # 52cf
+    isbefore: []  # 52cf
+    duplicate_of: []  # 52cf
+    not_duplicate_of: []  # 52cf
+    pr_ref:  # 52cf
+    description: "On pm2, 234 JavaScript functions with 37 different names share one `Symbol.fingerprint`, `hgfp2:e585068df923fae9`. All 234 are callbacks that start in the middle of a line.\n\n**Mechanism.** `_compute_fingerprint` (`fingerprint.py`) reads a span's LINES, not its columns. A callback that starts after `},` covers lines such as\n\n    }, function(err, meta) { ...\n    });\n\nNo syntax node fits those lines, so `_tree_sitter_context_fingerprint` hashes the children of the enclosing statement that lie wholly inside them. Here the only such child is the closing `;`. The function's own text is never hashed.\n\nMeasured on dev 4bcaeb228, over the 234: the hashed part was `;` alone in every one (206 in an expression statement, 21 in a variable declaration, 7 in a return).\n\n**Repro.** `hypergumbo sketch` on a checkout of pm2 prints `[warn] 1 cross_field validation violation(s)`; the survey's `validation_report` names the value.\n\n**Swept extent.** pm2, JavaScript. NOT CHECKED: other repositories, TypeScript and the other languages that use this same path, functions whose lines hold a few more tokens than `;` and so get a wrong value that is not shared, and two functions on one line, which share a value by design of the line-only key.\n\n**Direction.** Use the span's columns when it has them, so the function's own node is hashed. Values change, so the fingerprint scheme's version must be raised.\n\nCLOSE WHEN: two callbacks with different bodies, each starting after `},` on its line, get different fingerprints, and the survey of pm2 reports no shared-fingerprint violation."  # 52cf
+    fields: {}  # 52cf
+- op: discuss  # 7f1b
+  at: '2027-01-01T19:44:58Z'  # 7f1b
+  by: agent  # 7f1b
+  actor: jgstern_agent  # 7f1b
+  clock: 2  # 7f1b
+  nonce: 7f1b  # 7f1b
+  message: "QUEUED BY THE OWNER, 2027-01-01: \"go ahead and queue it\". Work starts on a branch from the waiting stack."  # 7f1b

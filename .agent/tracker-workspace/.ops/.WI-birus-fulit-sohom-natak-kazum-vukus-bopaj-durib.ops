@@ -27,3 +27,12 @@
   clock: 2  # 4bbb
   nonce: 4bbb  # 4bbb
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/taint4/). VERDICT: CURRENT. Re-checked at dev 100b6fbb6e: bash.py:357-367 still lists SECONDS/EPOCHSECONDS/EPOCHREALTIME in _SHELL_STATE_NAMES and the expansion branch continues at bash.py:1328 before the only two dsts (env.environ, shell.hostinfo); bash.yaml:74-76 still rows them host_info_read. Fixture echo $HOSTNAME/$SECONDS/$EPOCHSECONDS > file: survey emits one module_attr_ref (HOSTNAME -> shell.hostinfo, line 3), none for lines 4-5; host_description->host_fs flow has source_primitives [shell.hostinfo] only. Premise unchanged; only line numbers moved. MECHANISM: bash expansion branch drops SECONDS/EPOCHSECONDS/EPOCHREALTIME via _SHELL_STATE_NAMES before any edge is emitted, so the catalogue row has no producer."  # 4bbb
+- op: update  # 08a8
+  at: '2027-01-02T01:40:03Z'  # 08a8
+  by: agent  # 08a8
+  actor: jgstern_agent  # 08a8
+  clock: 3  # 08a8
+  nonce: 08a8  # 08a8
+  set: {}  # 08a8
+  add:  # 08a8
+    tags: [splitting_hairs]  # 08a8

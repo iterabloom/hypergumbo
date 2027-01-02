@@ -19,3 +19,12 @@
     pr_ref:  # 7e04
     description: "REPRO: cpp.py maps `union_specifier` to kind `union`; the libzmq map holds 6 cpp `union` nodes and 7 methods contained by a union. `construction._CONSTRUCTED_TYPES_BY_LANGUAGE[\"cpp\"] == {\"class\", \"struct\"}`.\nMECHANISM: `_is_constructed_type` rejects kind `union`, so an `instantiates` edge landing on a union would reach neither its constructors (`initializer_hops`, `construction_calls`) nor its runs_with_type members.\nEXTENT: cpp only. libzmq has 0 instantiates edges onto a union, so the measured effect there is zero. Not checked: whether the inherited-calls linker ever lands a construction on a union; other trees.\nCLOSE WHEN: either `union` is in the cpp row with a test of a constructed union reaching its constructor and destructor, or the owner rules it out and the docstring says why.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 7e04
     fields: {}  # 7e04
+- op: update  # 3f97
+  at: '2027-01-02T01:41:19Z'  # 3f97
+  by: agent  # 3f97
+  actor: jgstern_agent  # 3f97
+  clock: 2  # 3f97
+  nonce: 3f97  # 3f97
+  set: {}  # 3f97
+  add:  # 3f97
+    tags: [splitting_hairs]  # 3f97

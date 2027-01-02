@@ -19,3 +19,12 @@
     pr_ref:  # 72d1
     description: "Found by the 2026-11-01 P3 stale-item review (~/hypergumbo_lab_notebook/p3_review_11012026/langs1/, dev 100b6fbb6e). On VernissageServer (~/ALL_REPOS/repos_Apr12_2026), 3 files with U+200B inside identifiers parse with damage and the method name is cut at the first U+200B. Separate from INV-bisok (closed-candidate). Needs a decision: normalise/strip zero-width characters before parse, or record the name as written."  # 72d1
     fields: {}  # 72d1
+- op: update  # 3d48
+  at: '2027-01-02T01:41:06Z'  # 3d48
+  by: agent  # 3d48
+  actor: jgstern_agent  # 3d48
+  clock: 2  # 3d48
+  nonce: 3d48  # 3d48
+  set: {}  # 3d48
+  add:  # 3d48
+    tags: [splitting_hairs]  # 3d48

@@ -21,3 +21,12 @@
     pr_ref:  # 37ae
     description: "REPRO (worker report, PR #2580; not run by the orchestrator): a Rust origin whose producing call is a bare `make()` declared in the same file types nothing.\n\nMECHANISM: inherited_calls._imported_callees does not look in the caller's own file; the Rust analyzer types same-file free functions itself, so most origins start at method links and the gap is rarely reached.\n\nEXTENT: not counted. Other languages whose analyzers leave a same-file bare call to the pass: not checked.\n\nCLOSE WHEN: an origin whose bare producing call names a same-file function types the receiver, shown on a fixture."  # 37ae
     fields: {}  # 37ae
+- op: update  # e7a3
+  at: '2027-01-02T01:41:04Z'  # e7a3
+  by: agent  # e7a3
+  actor: jgstern_agent  # e7a3
+  clock: 2  # e7a3
+  nonce: e7a3  # e7a3
+  set: {}  # e7a3
+  add:  # e7a3
+    tags: [splitting_hairs]  # e7a3

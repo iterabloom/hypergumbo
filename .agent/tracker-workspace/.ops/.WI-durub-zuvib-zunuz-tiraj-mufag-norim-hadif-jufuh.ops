@@ -42,3 +42,12 @@
   nonce: 68fa  # 68fa
   set:  # 68fa
     description: "[REVIEW 2026-11-01, PARTLY-STALE] The reported FileNotFoundError is fixed by 371adbe47c (07-04): bakeoff-broad/deep run uses _pool_repo_path -> pool_utils.resolve_repo_path, and on a nested fixture 'other' resolves to pool/collB/other. The filed fix direction is not built: the cohort persists RepoInfo.path but run re-resolves by bare name, and with collA/webtunnel and collB/webtunnel it returns collB/webtunnel (first in unsorted scandir), so same-named repos can be swapped. (Original text below; the review entry in the thread has the evidence.)\n\nWhen --pool points at a directory whose entries are themselves repo-collections (e.g. ~/ALL_REPOS, which contains curriculum_repos/, special_repos/, whole_bunch_of_repos/, ...), 'bakeoff-broad cohort' recurses into the sub-collections to select repos but stores only the bare repo NAME, while 'bakeoff-broad run' resolves each as <pool>/<name> at the TOP level. Result: FileNotFoundError. Repro (2026-06-11, dev 578464ad62): bakeoff-broad init --pool ~/ALL_REPOS; cohort --count 1 selected 'webtunnel' (found via recursion, 0.1MB go); run -> FileNotFoundError: /home/jgstern_agent/ALL_REPOS/webtunnel (get_dir_size). The pool_utils depth-2 recursion (shipped per a prior CHANGELOG 'Bakeoff infrastructure' note) finds nested repos but the cohort->run handoff loses the collection prefix. Workaround used for the campaign R0 baseline: point --pool at a FLAT directory of git repos (e.g. ~/ALL_REPOS/repos_Apr12_2026), which resolves correctly. Fix: cohort must persist each repo's full path (or path relative to the pool root), and run must resolve against that, not <pool>/<name>."  # 68fa
+- op: update  # 611d
+  at: '2027-01-02T01:39:41Z'  # 611d
+  by: agent  # 611d
+  actor: jgstern_agent  # 611d
+  clock: 5  # 611d
+  nonce: 611d  # 611d
+  set: {}  # 611d
+  add:  # 611d
+    tags: [done_ish]  # 611d

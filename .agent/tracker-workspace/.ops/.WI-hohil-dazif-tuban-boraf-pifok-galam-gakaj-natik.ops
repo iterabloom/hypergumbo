@@ -20,3 +20,12 @@
     pr_ref:  # 2d3b
     description: "Found by the 2026-12-15 docstring staleness audit (dev e71bcc2fd): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12152026/review and verify). Corpus impact not measured. REPRO: `type Auto() = static member val Count = 0` gives property Auto.Count hgshapeid4:2628e97ce0197dae and class Auto hgshapeid4:4d0deb6e2213a940; `type Plain() = member val Tag = 0` gives None for both (same with `with get, set`). MECHANISM: the grammar parses the static form as a `method_or_prop_defn` named `val` (fsharp.py ~927-930 already special-cases it for the kind); `_fsharp_member_has_body` (~618-625) counts any `method_or_prop_defn` child as a body, against its own docstring (\"an auto-property ... hold[s] none\") and the module docstring (a property \"with a body\"); `_fsharp_type_has_code` (~648-656) inherits it. CLOSE WHEN: the REPRO's static auto-property and its class get no shape_id, while a property with a body still does. r22, v08."  # 2d3b
     fields: {}  # 2d3b
+- op: update  # a22a
+  at: '2027-01-02T01:40:23Z'  # a22a
+  by: agent  # a22a
+  actor: jgstern_agent  # a22a
+  clock: 2  # a22a
+  nonce: a22a  # a22a
+  set: {}  # a22a
+  add:  # a22a
+    tags: [splitting_hairs]  # a22a

@@ -18,3 +18,12 @@
     pr_ref:  # f00a
     description: "Found by archaeology round 3 (reviewer group G02). Confirmed by reading on dev 9f176cd29.\n\npackages/hypergumbo-core/src/hypergumbo_core/sketch.py ~:2428-2495: the per-file allocation pass of `_extract_config_info` marks its lines `# pragma: no cover - embedding output only`, with a NOTE that the path is never reached without sentence-transformers. packages/hypergumbo-core/tests/test_sketch_config_semantic_blocks.py monkeypatches `sketch._embedding_extraction_available` and `sketch._extract_config_hybrid` (:98-99) and runs exactly this pass in every environment. The pragmas therefore exclude from the 100% gate lines that tests execute: a line of that pass could lose its test and the gate would not see it.\n\nAcceptance: the pragmas come off the lines the test runs and the coverage gate stays green, or the remaining pragma'd lines are shown to be unreachable by that test."  # f00a
     fields: {}  # f00a
+- op: update  # e363
+  at: '2027-01-02T01:41:02Z'  # e363
+  by: agent  # e363
+  actor: jgstern_agent  # e363
+  clock: 2  # e363
+  nonce: e363  # e363
+  set: {}  # e363
+  add:  # e363
+    tags: [splitting_hairs]  # e363

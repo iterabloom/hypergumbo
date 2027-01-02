@@ -21,3 +21,12 @@
     pr_ref:  # e5a6
     description: "Construct: `class C:` / `if sys.platform:` / `class D:` / `def go(self): pass`, with `def m(self): return self.D().go()` in C. `_put_class_body_def` keys a nested class by its direct parent, so a class under a compound statement is not entered for C. Repro on 576d876dd, CLI run: C.m -> D and C.m -> go are stand-in edges at 0.5; the same code with `class D` directly in C binds C.m -> D (0.95, own_type) and D.go (0.5, class_hint). Expected: the conditional class binds as the direct one does. The python builder found it while building the class-body method rule (7bf66e30b, which fixed the def case only). Call edges only: no stable id moves. Seen on a fixture; not counted on a corpus. Not checked: classes nested under with / for / match, and the same shape in notebooks (jupyter.py imports py.py's class-body reader)."  # e5a6
     fields: {}  # e5a6
+- op: update  # d589
+  at: '2027-01-02T01:41:52Z'  # d589
+  by: agent  # d589
+  actor: jgstern_agent  # d589
+  clock: 2  # d589
+  nonce: d589  # d589
+  set: {}  # d589
+  add:  # d589
+    tags: [splitting_hairs]  # d589

@@ -35,3 +35,12 @@
   nonce: 02d0  # 02d0
   set:  # 02d0
     description: "[REVIEW 2026-11-01, CURRENT] 2026-11-01 review on dev 100b6fbb6e: probe of let y = { x = g(n); x + 1 }; h({ x = g(n); x }) still gives L3 def=[y] use=[x,n,x] and L4 def=[] use=[x,n,x]; DDG chains x from 'let mut x = 0' to the final use (false dependence). The description's aside is fixed: let z = if c { x = g(n); 1 } else { 2 } now defines z and records x = g(n) as its own statement defining x (WI-faful done). (Original text below; the review entry in the thread has the evidence.)\n\nFOUND 2026-10-04 by WI-tozar. The tozar item stated Rust is unaffected by nested assignments because assignment yields (). A BLOCK EXPRESSION nests a whole assignment statement inside an expression, and the Rust def/use extractor does not see it:\n\n  fn f(n: i32) { let mut x = 0; let y = { x = g(n); x + 1 }; h({ x = g(n); x }); s(x, y); }\n  -> L3 let_declaration def=[y] use=[x, n, x]   (x is not defined)\n  -> L4 expression_statement def=[] use=[x, n, x]\n\n(probe: cfg.build_function_cfg + populate_def_use_for_cfg, tree c1dd831558). `let z = if c { x = g(n); 1 } else { 2 };` is decomposed by the builder instead and loses z (WI-faful's shape).\n\nNot checked: frequency in the corpus; verdict effect."  # 02d0
+- op: update  # 2ac9
+  at: '2027-01-02T01:41:14Z'  # 2ac9
+  by: agent  # 2ac9
+  actor: jgstern_agent  # 2ac9
+  clock: 4  # 2ac9
+  nonce: 2ac9  # 2ac9
+  set: {}  # 2ac9
+  add:  # 2ac9
+    tags: [splitting_hairs]  # 2ac9

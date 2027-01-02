@@ -26,3 +26,12 @@
   clock: 2  # 82c4
   nonce: 82c4  # 82c4
   message: "2026-12-08 docstring audit (dev 8632743a1), r21/v10: still reproduces on the committed recordings: translate_scip_java_to_hg never calls absorb_heritage_references, so Circle -> Shape is both implements at line 0 and references at line 4 (maven_sample) / line 8 (gradle_sample)."  # 82c4
+- op: update  # 4ad9
+  at: '2027-01-02T01:40:54Z'  # 4ad9
+  by: agent  # 4ad9
+  actor: jgstern_agent  # 4ad9
+  clock: 3  # 4ad9
+  nonce: 4ad9  # 4ad9
+  set: {}  # 4ad9
+  add:  # 4ad9
+    tags: [splitting_hairs]  # 4ad9

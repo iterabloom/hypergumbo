@@ -27,3 +27,12 @@
   clock: 2  # 26eb
   nonce: 26eb  # 26eb
   message: "2026-11-29, documentation check (OCaml manual on ocaml.org; report ~/hypergumbo_lab_notebook/rulings_11292026/dolut/ocaml_r_robot_erlang.md section 1c; fixtures ~/hypergumbo_lab_notebook/rulings_11292026/dolut/fixtures/orre/fx): three OCaml cases of this item's family, the first two reproduced through the whole pipeline:\n- an open written AFTER the call is still used: `let s = ignore 1  open Foo` is bound to Foo.ignore; OCaml uses Stdlib.ignore (an open is in force from where it is written);\n- a later library open does not shadow an earlier tree-file open: `open Foo open List  length [1]` is bound to Foo.length; OCaml uses List.length;\n- two tree-file opens that both define the name tie and make no edge; OCaml takes the later one.\nThe same order question for R (a later source() beats the file's own definition) is on the R item filed today."  # 26eb
+- op: update  # cc9d
+  at: '2027-01-02T01:39:56Z'  # cc9d
+  by: agent  # cc9d
+  actor: jgstern_agent  # cc9d
+  clock: 3  # cc9d
+  nonce: cc9d  # cc9d
+  set: {}  # cc9d
+  add:  # cc9d
+    tags: [splitting_hairs]  # cc9d

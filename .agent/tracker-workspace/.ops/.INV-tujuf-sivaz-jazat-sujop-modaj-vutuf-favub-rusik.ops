@@ -29,3 +29,12 @@
   clock: 2  # 77ec
   nonce: 77ec  # 77ec
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/tool2/). VERDICT: CURRENT. Reviewed 2026-11-01 at dev 100b6fbb6e. Shape unchanged, lines moved: models.py:400 list field; tracker cli.py:253-254 (text show) and :306 (_item_to_dict) print the item's own list; validation.py:862 and embeddings.py:353 read both directions; serve.py/tui.py have no not_duplicate_of reference; _cmd_delete (cli.py:1306) sweeps isbefore only. Live: in `tracker --json list`, 163 of 165 links are one-sided; `tracker show WI-falum` lists not_duplicate_of WI-titiz, while `tracker --json show WI-titiz` gives not_duplicate_of: []. MECHANISM: symmetric relation stored and displayed as a per-item directional list with no read-time union."  # 77ec
+- op: update  # b7c5
+  at: '2027-01-02T01:39:55Z'  # b7c5
+  by: agent  # b7c5
+  actor: jgstern_agent  # b7c5
+  clock: 3  # b7c5
+  nonce: b7c5  # b7c5
+  set: {}  # b7c5
+  add:  # b7c5
+    tags: [splitting_hairs]  # b7c5

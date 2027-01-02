@@ -20,3 +20,12 @@
     pr_ref:  # b248
     description: "Found by the 2026-12-15 docstring staleness audit (dev e71bcc2fd): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12152026/review and verify). Corpus impact not measured. REPRO: `module M (Foo, App(..)) where` ... `instance Show (App a)` gives is_exported=False. MECHANISM: haskell.py ~531-532 `parts = name.split()` / `any(p in exported_names for p in parts)`; a parenthesised type head splits into `(App` and `a)`, which never match. The comment at ~529-530 states the intent (\"class/type name; match either\"). Not asserted: a qualified class (`Y.Yesod`), since what the export-list reader spells for a qualified export was not checked. Also open for the fix: Haskell exports every instance whatever the export list says, so whether is_exported=False is ever right for an instance is a design question. CLOSE WHEN: the REPRO's instance is exported, by a rule that reads the instance head's class and type names from the tree rather than by splitting text. r23, v08."  # b248
     fields: {}  # b248
+- op: update  # 5995
+  at: '2027-01-02T01:40:19Z'  # 5995
+  by: agent  # 5995
+  actor: jgstern_agent  # 5995
+  clock: 2  # 5995
+  nonce: '5995'  # 5995
+  set: {}  # 5995
+  add:  # 5995
+    tags: [splitting_hairs]  # 5995

@@ -19,3 +19,12 @@
     pr_ref:  # 9e5a
     description: "REPRO (read in the code, not run): packages/hypergumbo-tracker/src/hypergumbo_tracker/sync.py polls CI for the tracker pull request it opened and then merges it with a request that names no commit. The shared shell lib pins a merge to the commit its poll passed on since PR #2588 (scripts/lib/forgejo-api.sh poll_ci, scripts/lib/github-api.sh _github_do_merge); the tracker's sync has its own poll and its own merge request and was not changed.\nMECHANISM: two implementations of \"poll, then merge\"; the pin was added to one.\nEXTENT: every tracker auto-sync and `tracker reconcile` flush. The pull request holds tracker data only and its branch is one the sync itself made and pushed, so a head that moves under it needs another writer to that branch: no failing scenario was shown. Not checked: whether the sync re-pushes its branch between the poll and the merge.\nCLOSE WHEN: the sync's merge request carries the commit its poll passed on (a test with the sync's HTTP layer faked shows the `sha`, and a 409 ends the sync without a merge and with words that say the head moved), or a written decision that the sync's branch has one writer and needs none."  # 9e5a
     fields: {}  # 9e5a
+- op: update  # 12d7
+  at: '2027-01-02T01:40:25Z'  # 12d7
+  by: agent  # 12d7
+  actor: jgstern_agent  # 12d7
+  clock: 2  # 12d7
+  nonce: 12d7  # 12d7
+  set: {}  # 12d7
+  add:  # 12d7
+    tags: [splitting_hairs]  # 12d7

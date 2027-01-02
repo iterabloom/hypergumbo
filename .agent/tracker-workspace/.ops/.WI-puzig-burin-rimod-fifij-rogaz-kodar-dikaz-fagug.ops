@@ -47,3 +47,10 @@
   clock: 5  # 5e27
   nonce: '5e27'  # 5e27
   message: "MERGED as f0ba78957 (the owner approved it) and INSTALLED 2027-01-01: the owner pulled on the worker's machine (scripts/homelab/hglab/room.py is among the files the pull created) and restarted the service; the restart printed no error.\n\nTests: 1,058 worker and auto-pr tests pass.\n\nNOT YET SHOWN, so this stays open: that the restarted worker takes a run, and the close condition itself, a merge run that waits for a scheduled pipeline. To be shown by a branch pushed shortly before the 21:00 UTC full suite: refs/waiting/worker should name it and say why, and it should be tested after the suite. The out-of-memory verdict has tests only; no run has failed that way since."  # 5e27
+- op: discuss  # 4dee
+  at: '2027-01-01T21:25:45Z'  # 4dee
+  by: agent  # 4dee
+  actor: jgstern_agent  # 4dee
+  clock: 6  # 4dee
+  nonce: 4dee  # 4dee
+  message: "2027-01-01: WHY THE PAUSE HURT. All 37 merge runs on record had run on the worker's own machine, because no runner VM took merge jobs. With one of them taking merge jobs (owner, today), a merge was tested during the 21:00Z full suite without waiting. The pause now applies only when no runner takes the job within two minutes. The close condition, a merge run that WAITS for a scheduled pipeline, is still not shown."  # 4dee

@@ -26,3 +26,26 @@
   clock: 2  # 6735
   nonce: '6735'  # 6735
   message: "First figure, 2026-12-31, this repository with scip-python on (scripts/typed-self-map, nothing beside it, 18.4 GB free at the start): PASS in 1,594 s; process tree peak 13,353 MB (node 10,536, python 2,816), median 8,529, mean 7,906; least available 3,806 MB. With the backend's process gone the Python side stayed at 4.1 GB or less in the minute samples. The script's start check asks for 13,000 MB, below this peak: with about 14 GB free (5.7 GB of files in RAM-backed /tmp) the same step was killed at 20:41Z the same day. Data and recorder: ~/hypergumbo_lab_notebook/memory_estimate_12312026/."  # 6735
+- op: discuss  # ab72
+  at: '2027-01-01T19:52:29Z'  # ab72
+  by: agent  # ab72
+  actor: jgstern_agent  # ab72
+  clock: 3  # ab72
+  nonce: ab72  # ab72
+  message: "OWNER'S QUESTION, 2027-01-01, which widens this item if the owner agrees: does a run know of the other runs going, their forecast memory AND their forecast duration; and since a run's need goes up and down, can that be forecast too?\n\nToday: no. Nothing on dev records a run for others to read. This item covers the peak of the other runs, not how long they last or the shape of their use.\n\nWhat the recorded self-run shows (hypergumbo_scip_python.tsv, scripts/typed-self-map, 1,592 s): two levels, not a wave. While the type checker lives (to 960 s) the tree holds about 13 GB from minute 5 on; after it ends, 2.6 to 4.1 GB for the remaining 10.5 minutes. Above 12,000 MB for 41% of the time.\n\nPROPOSED, not agreed:\n1. An entry holds, beside pid and peak, the stage the run is in: \"type checker running\" or \"after it\", with the peak of each. A run rewrites its entry when the checker ends, so a waiting run can start about 10 minutes earlier here.\n2. A refused run says which run is in the way and since when.\n3. Duration is recorded at each end, to learn whether it can be forecast. No forecast of it is shown until measured: the memory rule was fitted on peaks, and nothing was fitted on durations.\n4. Optional: wait for the other run rather than refuse (a flag)."  # ab72
+- op: update  # a035
+  at: '2027-01-01T19:54:45Z'  # a035
+  by: agent  # a035
+  actor: jgstern_agent  # a035
+  clock: 4  # a035
+  nonce: a035  # a035
+  set:  # a035
+    title: "Heavy runs share their expected memory, stage by stage, and a later run's start check subtracts it or waits"  # a035
+    description: "SOURCE: the owner, 2026-12-31 (third of three; the other two are linked by isbefore). QUEUED by the owner, to start after the six pull requests of 2026-12-31 (install fix, HTTP linking, cold-run fixes, queue links, `hypergumbo impact`, compare-surveys).\n\nWHY. A check of the memory free at the start of a run cannot see what starts later. Two heavy runs that each pass the check can still run out together.\n\nONE PULL REQUEST:\n1. A run that passes the start check records its expected peak and its pid in a small shared per-user file, under a lock, and removes the entry when it ends. An entry whose process is gone does not count (a killed run removes nothing itself).\n2. A later run's check uses the free memory less what the live entries have reserved and not yet taken.\n3. scripts/smart-test (its workers) and scripts/typed-self-map reserve too. typed-self-map's fixed 13 GB threshold is replaced by the measured peak.\n4. scripts/bakeoff-broad and scripts/bakeoff-deep use core's estimate in place of their own two copies. Those read ~/hypergumbo_lab_notebook/memory_profiles.json, which stores free memory before a run less free memory AFTER it has ended, not a peak: wasmtime (90.8 MB, 167 s) is recorded as 0 MB, so its estimate is the 512 MB floor.\n5. A run has two stages, and its entry says which one it is in, with the peak expected for each: while a type checker runs, and after the last one has ended. The run rewrites its entry when it passes from the first to the second. (Owner, 2027-01-01. On this repository: about 13 GB for the first 16 minutes, 2.6 to 4.1 GB for the other 10.5.)\n6. A refusal names the run in the way, its stage and how long it has been going. A flag makes the later run wait for it instead. (Owner, 2027-01-01.)\n7. Each run records how long it took, per stage. No forecast of a duration is shown until it has been measured that one can be made. (Owner, 2027-01-01.)\n\nNOT COVERED BY THIS: a forecast of memory second by second (the two stages stand in for it); a single run whose own peak is above what is free (that is the start check's estimate), and programs that are not hypergumbo's. WI-fadot (a 4 GB burst near the end of a full test run, source unknown) stays its own item.\n\nCLOSE WHEN: merged, and shown live: with one run holding a reservation, a second that would not fit beside it is refused and names the first; after the first is killed with SIGKILL the second starts; a second run started with the waiting flag starts by itself when the first one's type checker has ended, if it then fits; the bakeoff scripts no longer read memory_profiles.json."  # a035
+- op: discuss  # fb44
+  at: '2027-01-01T19:54:45Z'  # fb44
+  by: agent  # fb44
+  actor: jgstern_agent  # fb44
+  clock: 5  # fb44
+  nonce: fb44  # fb44
+  message: "AGREED BY THE OWNER, 2027-01-01 (\"yes\"): the proposal in the note before this one is part of the item, as points 5 to 7."  # fb44

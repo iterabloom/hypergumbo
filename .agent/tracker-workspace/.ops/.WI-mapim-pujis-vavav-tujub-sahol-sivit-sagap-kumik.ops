@@ -29,3 +29,12 @@
   clock: 2  # ccfb
   nonce: ccfb  # ccfb
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/iobcat1/). VERDICT: CURRENT. Review 2026-11-01 on 100b6fbb6e: objc.yaml:186-209 and swift.yaml:99-110 still hold the NSURLSession task factories under net_recv with 'Residual: WI-mapim'; io_boundary_types has 23 values and none (incl. the new ipc_listen) is a client callback receive. objc fixture: dataTaskWithURL:completionHandler: -> net_recv, dataTaskWithRequest:completionHandler: -> net_send, resume external_potential, net_listen 0. The 'Dual-classified with net_recv' note on dataTaskWithRequest:/swift dataTask still has no net_recv row. MECHANISM: boundary vocabulary has no value for a deferred callback-delivered client receive. SHARES MECHANISM WITH: WI-tavir."  # ccfb
+- op: update  # 742e
+  at: '2027-01-02T01:40:42Z'  # 742e
+  by: agent  # 742e
+  actor: jgstern_agent  # 742e
+  clock: 3  # 742e
+  nonce: 742e  # 742e
+  set: {}  # 742e
+  add:  # 742e
+    tags: [splitting_hairs]  # 742e

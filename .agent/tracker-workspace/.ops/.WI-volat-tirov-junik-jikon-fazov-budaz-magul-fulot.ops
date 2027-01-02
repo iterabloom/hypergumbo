@@ -33,3 +33,12 @@
   clock: 3  # 22df
   nonce: 22df  # 22df
   message: "2026-11-07 docstring audit (dev 4f2feb451b): still reproduces, and the two copies can disagree in confidence: an ambiguous template gives one edge at 0.6227 (component branch) and one at 0.85 (call_expression branch, the flat-0.85 defect filed separately), and which survives deduplicate_edges depends on encounter order. r20, v08."  # 22df
+- op: update  # 4fdc
+  at: '2027-01-02T01:41:25Z'  # 4fdc
+  by: agent  # 4fdc
+  actor: jgstern_agent  # 4fdc
+  clock: 4  # 4fdc
+  nonce: 4fdc  # 4fdc
+  set: {}  # 4fdc
+  add:  # 4fdc
+    tags: [splitting_hairs]  # 4fdc

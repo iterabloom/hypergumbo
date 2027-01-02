@@ -26,3 +26,12 @@
   clock: 2  # 0a9d
   nonce: 0a9d  # 0a9d
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/misc3/). VERDICT: CURRENT. Review 2026-11-01 at dev 100b6fbb6e: evidence_types.py:502/512 still register qualified_call and ast_call_namespace as AXIS_PENDING; fixtures emit R dplyr::filter -> meta.evidence_type qualified_call and JS import * as util; util.helper() -> ast_call_namespace. Producers moved to r_lang.py:507 (if/else, not inline ternary) and js_ts.py:6761; registry descriptions cite stale lines. Incidental: the R qualified external dst is r:external:0-0::external_symbol (package and name lost). MECHANISM: call-construct variants encoded as separate AXIS_PENDING evidence types instead of apex + meta.call_construct."  # 0a9d
+- op: update  # fa7e
+  at: '2027-01-02T01:40:11Z'  # fa7e
+  by: agent  # fa7e
+  actor: jgstern_agent  # fa7e
+  clock: 3  # fa7e
+  nonce: fa7e  # fa7e
+  set: {}  # fa7e
+  add:  # fa7e
+    tags: [splitting_hairs]  # fa7e

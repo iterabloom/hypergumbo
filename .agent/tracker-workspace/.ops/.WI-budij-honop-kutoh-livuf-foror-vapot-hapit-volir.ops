@@ -27,3 +27,12 @@
   clock: 2  # 72a4
   nonce: 72a4  # 72a4
   message: "Correction 2026-12-15: these seven slots do NOT withhold the self-claims. They are in the adjudicator's unknown set on the tree-sitter map too (measured: the same 7, with all 23 verdicts confirmed_with_caveats), so they come from a walk whose result does not gate the verdict; the gate's own count on the scip map before WI-zihuh's PR was 87 modules, and my listing (94) was the union over both callers of _adjudicate_external_modules. The title's claim is wrong. What remains true: cpp call edges from vendored grammar sources carry header module sets no c.yaml grant covers, ./alloc.h and tree_sitter/parser.h are in-repo files treated as external, and static_cast is emitted as a call. Not on the path to switching the gate; whether to keep this item at all is the owner's."  # 72a4
+- op: update  # b752
+  at: '2027-01-02T01:40:04Z'  # b752
+  by: agent  # b752
+  actor: jgstern_agent  # b752
+  clock: 3  # b752
+  nonce: b752  # b752
+  set: {}  # b752
+  add:  # b752
+    tags: [splitting_hairs]  # b752

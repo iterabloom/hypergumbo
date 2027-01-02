@@ -21,3 +21,12 @@
     pr_ref:  # 75a3
     description: "REPRO (read from the code by the worker and the review, not run on a tree): inherited_calls._written_return_type answers None for `Outer<int>.Inner`, `global::A.B`, `Alias::Foo`, `ref Foo`, `ref readonly Foo`, `scoped Foo`; it reads `Nullable<Foo>` as a library `Nullable`.\n\nMECHANISM: the reader accepts a dotted name with trailing type arguments only; C# modifiers before the type, the `::` qualifier and type arguments inside a dotted name are not read. Rust got a reader of its own in PR #2580 (_rust_return_type), keyed on the callee's language; C# goes through the common one.\n\nEXTENT: C# only; a bind is lost, never wrong, except Nullable<Foo>. Count on Polly, serilog, Dapper: not taken. Related cleanup: the C# entry of signature_axis.LEGACY_VALUE_PARSERS can retire once _declared_return_type reads meta return_type.\n\nCLOSE WHEN: each spelling above types the receiver as the type it names or is listed in the reader's docstring as not read, with a test."  # 75a3
     fields: {}  # 75a3
+- op: update  # 205f
+  at: '2027-01-02T01:41:28Z'  # 205f
+  by: agent  # 205f
+  actor: jgstern_agent  # 205f
+  clock: 2  # 205f
+  nonce: 205f  # 205f
+  set: {}  # 205f
+  add:  # 205f
+    tags: [splitting_hairs]  # 205f

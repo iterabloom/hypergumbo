@@ -19,3 +19,12 @@
     pr_ref:  # 86df
     description: "REPRO: binaryen (`~/whole_bunch_of_repos/binaryen/src`): `src/passes/test_passes.cpp` is production source (optimizer passes used for testing the pass infrastructure, compiled into the library) and its functions are test roots in `test-coverage`: what they reach counts as tested.\nMECHANISM: a symbol is a test by its FILE NAME pattern (`test_*.cpp` among `TEST_FILE_PATTERNS`), with no check that the file sits in a test directory or is built as a test.\nEXTENT: one file seen, while reading 30 functions newly reached by tests on the 18 stored maps of step 8. Not swept: other trees and languages; how many production files match a test file-name pattern outside a test directory.\nCLOSE WHEN: that file's functions are not test roots in `tests_reaching`, by a stated rule, and the count of production files under a `src` directory that match a test file-name pattern is reported for the 18 trees.\nEvidence: ~/hg_wt_scratch/step8/kotlin/tc/ (the test-coverage tables and the 30 read)."  # 86df
     fields: {}  # 86df
+- op: update  # eb69
+  at: '2027-01-02T01:40:56Z'  # eb69
+  by: agent  # eb69
+  actor: jgstern_agent  # eb69
+  clock: 2  # eb69
+  nonce: eb69  # eb69
+  set: {}  # eb69
+  add:  # eb69
+    tags: [splitting_hairs]  # eb69

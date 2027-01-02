@@ -37,3 +37,12 @@
   clock: 3  # 4e03
   nonce: '4e03'  # 4e03
   message: "Fold 2026-12-02, third pass (owner: fold same-issue items at any priority among the single-language items). Survivor; folded in: WI-nurus-hahin-furin-rupun-vitof-rirub-nonil-jofov. The description opens with a header saying what came from where; this item's own text follows unchanged. Title was: C: a zlib `_Z_OF((a, b))` definition with two or more parameters has no symbol (z_deflate)"  # 4e03
+- op: update  # b1af
+  at: '2027-01-02T01:41:43Z'  # b1af
+  by: agent  # b1af
+  actor: jgstern_agent  # b1af
+  clock: 4  # b1af
+  nonce: b1af  # b1af
+  set: {}  # b1af
+  add:  # b1af
+    tags: [splitting_hairs]  # b1af

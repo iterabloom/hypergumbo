@@ -19,3 +19,12 @@
     pr_ref:  # e964
     description: "Found by the 2026-11-07 docstring staleness audit (dev 4f2feb451b): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11072026/review, verify and blind). Corpus impact not measured. dataflow_scope.py:557-560 prints 'modelled (Go if-statement initializers, for one, are not)'. WI-losod is done; a Go DDG build gives an err edge from the initializer (line 6) to its use (line 7). User-visible output is stale. r22, v09."  # e964
     fields: {}  # e964
+- op: update  # 6163
+  at: '2027-01-02T01:41:08Z'  # 6163
+  by: agent  # 6163
+  actor: jgstern_agent  # 6163
+  clock: 2  # 6163
+  nonce: '6163'  # 6163
+  set: {}  # 6163
+  add:  # 6163
+    tags: [splitting_hairs]  # 6163

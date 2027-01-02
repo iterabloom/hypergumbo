@@ -20,3 +20,12 @@
     pr_ref:  # 3d72
     description: "d_lang.py's value-declaration branch wants an aggregate body or the module as the parent, so a declaration inside a braced conditional block is skipped. Repro (closure/dg/probes/misc/dver and dver2): `module a; version (Windows) { int counter = 0; } else { int counter = 1; } static if (true) { int w = 0; } int plain = 2;` and `struct S { version (Windows) { int h; } else { long h; } int k; }`; `python -m hypergumbo_core run <dir>` emits `plain` and S.k only. Expected: counter x2, w, S.h x2, each with the branch label 119eb2feb gives callables. The colon form `version (X):` is read (builder: dub's 387 moved fields sit under it). Source: the dotnet builder's B5 residual, confirmed here; no corpus count of the braced form. New nodes only: no existing hash input changes. Not checked: `debug` blocks, enum members inside conditionals."  # 3d72
     fields: {}  # 3d72
+- op: update  # 409c
+  at: '2027-01-02T01:41:54Z'  # 409c
+  by: agent  # 409c
+  actor: jgstern_agent  # 409c
+  clock: 2  # 409c
+  nonce: 409c  # 409c
+  set: {}  # 409c
+  add:  # 409c
+    tags: [splitting_hairs]  # 409c

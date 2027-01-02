@@ -18,3 +18,12 @@
     pr_ref:  # e83b
     description: "REPRO (WI-sopab worker, 2026-12-05): jedis class LCSParams with a static method named LCSParams: with --backend scip-java both the class and the method stay unfolded index-only records (2 of 20,641), and 3 calls + 8 instantiates edges around LCSParams.LCSParams() are gone.\n\nMECHANISM: MergeAnchor.name_key receives the name only, so the key cannot tell a method from a constructor of the same name. Giving the key the record's kind changes the ADR-0057 anchor interface: owner ruling needed.\n\nEXTENT: jedis LCSParams; other repositories not checked.\n\nCLOSE WHEN: on jedis the LCSParams class and method fold into their syntax records and the edges are kept, under an owner-ruled change to the anchor interface."  # e83b
     fields: {}  # e83b
+- op: update  # 0164
+  at: '2027-01-02T01:40:32Z'  # 0164
+  by: agent  # 0164
+  actor: jgstern_agent  # 0164
+  clock: 2  # 0164
+  nonce: '0164'  # 0164
+  set: {}  # 0164
+  add:  # 0164
+    tags: [splitting_hairs]  # 0164

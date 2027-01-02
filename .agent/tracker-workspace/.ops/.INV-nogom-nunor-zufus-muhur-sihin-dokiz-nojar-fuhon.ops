@@ -37,3 +37,12 @@
   clock: 3  # af25
   nonce: af25  # af25
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/misc4/). VERDICT: CURRENT. 2026-11-01 review @100b6fbb6e: surveyed one 2-file fixture twice, plain vs --include-docs --max-tier 1 --exclude README*. All 72 passes common to both runs had identical config_fingerprint and identical run_signature (python sha256:5af069a90f8b2584 in both). ir.py:383-391 still documents this as a known residual. The demand-gated deferral from 2026-07-26 still holds; no cache-key consumer has appeared. MECHANISM: config_fingerprint is a producer-identity digest; runtime CLI flags are never fed into compute_config_fingerprint, so run_signature also collides."  # af25
+- op: update  # bde6
+  at: '2027-01-02T01:39:54Z'  # bde6
+  by: agent  # bde6
+  actor: jgstern_agent  # bde6
+  clock: 4  # bde6
+  nonce: bde6  # bde6
+  set: {}  # bde6
+  add:  # bde6
+    tags: [splitting_hairs]  # bde6

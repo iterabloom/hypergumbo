@@ -49,3 +49,12 @@
   clock: 5  # 3f04
   nonce: 3f04  # 3f04
   message: "The texts that said otherwise are corrected (PR #2586, dev 24feaf4f8): AGENTS.md, the coverage playbook and its hook summary, check-package-coverage's header and five test docstrings now say that no CI run tests a package alone and that check-package-coverage is the only place the gap shows. The gap itself is unchanged and this item stays open."  # 3f04
+- op: update  # 1fef
+  at: '2027-01-02T01:41:09Z'  # 1fef
+  by: agent  # 1fef
+  actor: jgstern_agent  # 1fef
+  clock: 6  # 1fef
+  nonce: 1fef  # 1fef
+  set: {}  # 1fef
+  add:  # 1fef
+    tags: [splitting_hairs]  # 1fef

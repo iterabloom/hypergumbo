@@ -18,3 +18,18 @@
     pr_ref:  # d562
     description: "REPRO (WI-sopab worker, 2026-12-05): parse a scip-java 0.14.2 index (jedis, okhttp) with hypergumbo_core.scip directly: every occurrence has an empty `range`.\n\nMECHANISM: the shared SCIP ingest reads positions only from the deprecated `range` fields; scip-java writes the typed fields 8 to 11. The scip-java backend reads them in its own translation (work-around, not the shared fix).\n\nEXTENT: scip-java; scip-typescript and scip-python write `range` today; other producers not checked.\n\nCLOSE WHEN: hypergumbo_core.scip reads the typed range fields itself (and the scip-java translation drops its own reading), shown by a recorded-index test per field form."  # d562
     fields: {}  # d562
+- op: update  # 2298
+  at: '2027-01-02T02:06:38Z'  # 2298
+  by: agent  # 2298
+  actor: jgstern_agent  # 2298
+  clock: 2  # 2298
+  nonce: '2298'  # 2298
+  set:  # 2298
+    status: done  # 2298
+- op: discuss  # 15e6
+  at: '2027-01-02T02:06:39Z'  # 15e6
+  by: agent  # 15e6
+  actor: jgstern_agent  # 15e6
+  clock: 3  # 15e6
+  nonce: '15e6'  # 15e6
+  message: "Fixed by b616aba87 (2026-12-26, under WI-jusih). `hypergumbo_core.scip.read.read_index` copies the typed range fields 8 to 11 into the arrays, and the scip-java translation dropped its own reading.\n\nFiled repro re-run 2027-01-01 on dev 4875af838, on the recorded indexes (the jedis and okhttp indexes themselves were not re-parsed). Occurrences with a `range` in a plain parse, then after read_index: scip-java 0.14.2 gradle_sample 0 then 156 of 156, maven_sample 0 then 137 of 137; scip-go 0.2.10 sample_module 0 then 170 of 170, sample_tools 0 then 19 of 19. The five scip-typescript recordings and the scip-python one write the arrays and read the same as before.\n\nTests per field form: test_scip_read_index.py (each typed field to its array, and every recording read in the other form), plus a position-forms test in the scip-java, scip-python, scip-typescript and rust-analyzer packages. The scheduled full suite of 2027-01-01 passed with them.\n\nNOT ASSERTED: that a newer release of any indexer writes only these fields, or that an index by another tool (scip-dotnet, scip-clang) reads correctly.\nRESIDUAL: none from this item; other tools' indexes are WI-livas-goloh-jobup-dodiz-jarit-rivop-bozoh-rimut."  # 15e6

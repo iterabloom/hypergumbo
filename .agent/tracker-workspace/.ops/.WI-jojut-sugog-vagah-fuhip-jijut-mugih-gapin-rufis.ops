@@ -1,0 +1,20 @@
+- op: create  # d267
+  at: '2027-01-01T19:51:28Z'  # d267
+  by: agent  # d267
+  actor: jgstern_agent  # d267
+  clock: 1  # d267
+  nonce: d267  # d267
+  data:  # d267
+    kind: work_item  # d267
+    title: "A C function table's span ends on its first line, with its last line's column"  # d267
+    status: todo_hard  # d267
+    priority: 3  # d267
+    parent:  # d267
+    tags:  # d267
+    - c_analyzer  # d267
+    isbefore: []  # d267
+    duplicate_of: []  # d267
+    not_duplicate_of: []  # d267
+    pr_ref:  # d267
+    description: "A C table of functions (`const struct cmd_entry cmd_x_entry = { ... };`) is recorded with a span whose last line is its first line and whose last column is the one of its real last line: `36:23-36:1` in tmux's `cmd-attach-session.c`. The end lies before the start.\n\n**Mechanism.** `c.py`, where the table's `variable` symbol is made: the span takes `line` for both lines, and `declarator.end_point[1]` for the end column.\n\n**Seen by.** 90 tables of tmux share one `fingerprint` (the hash of `const struct cmd_entry`), and the survey's validation reports it. Anything that looks up a line of the table's body finds no symbol.\n\n**Repro.** `hypergumbo survey` on a checkout of tmux; read the span of `cmd_attach_session_entry`.\n\n**Swept extent.** tmux, one repository. NOT CHECKED: the other language analyzers for a span built from one line and another line's column.\n\nCLOSE WHEN: the span of a C table ends on the line and column of its closing brace, and the survey of tmux reports no shared-fingerprint violation from these tables."  # d267
+    fields: {}  # d267

@@ -42,3 +42,12 @@
   nonce: 324d  # 324d
   set:  # 324d
     description: "[REVIEW 2026-11-01, PARTLY-STALE] Grepped test files at dev 100b6fbb6e. Four files already use monkeypatch and cite the gotcha. Remaining: test_supply_chain.py:1578 (was ~L1553) guards supply_chain.py:1364-1366 'except (OSError, IOError): return False' (no pragma, no other test reaches it), and tests/test_scrub_secrets.py:219 skips as root. test_transcript_scrub_wiring.py:163 is an exec-bit test that holds as root. The root gap was read from the code, not demonstrated (reviewer uid 1002). (Original text below; the review entry in the thread has the evidence.)\n\nCI runs pytest as ROOT, where os.chmod(path, 0o000) does NOT block reads, so any test that simulates an unreadable file via chmod SKIPS its except-OSError branch under CI root. Locally (non-root) the branch is covered, so the affected-only 100% coverage gate passes locally but fails in CI at 99% the moment a PR touches the enclosing source file. PR #19 hit exactly this at supply_chain.py:891-892 (Cargo OSError branch) -- fixed by converting test_unreadable_cargo_toml to the read_text-mock pattern (test_unreadable_settings_gradle is the correct template; its comment names the gotcha). REMAINING: audit test files for os.chmod(..., 0o000) guarding except-OSError/PermissionError branches (at least test_supply_chain.py ~L1553) and convert each to a read_text/open mock so the branch is covered under root regardless of user."  # 324d
+- op: update  # c46a
+  at: '2027-01-02T01:39:37Z'  # c46a
+  by: agent  # c46a
+  actor: jgstern_agent  # c46a
+  clock: 5  # c46a
+  nonce: c46a  # c46a
+  set: {}  # c46a
+  add:  # c46a
+    tags: [done_ish]  # c46a

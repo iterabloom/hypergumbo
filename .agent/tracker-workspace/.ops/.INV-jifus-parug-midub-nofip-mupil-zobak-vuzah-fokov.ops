@@ -93,3 +93,12 @@
   clock: 10  # 21f8
   nonce: 21f8  # 21f8
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/misc5/). VERDICT: CURRENT. 2026-11-01 review @100b6fbb6e: grep finds no SketchPrecomputed anywhere in packages/*/src. The block is still built key by key at cli.py:13486-13555 (config_info, readme_description, additional_file_centrality_scores). docs/schema.json:559 marks it x-internal:true with exactly those 3 properties, hand-written at scripts/generate-schema:779. A live survey emits the same 3 keys. The prevention-only residual holds; the line citations in the statement (schema.json:336-385) are out of date. MECHANISM: sketch_precomputed is a hand-assembled dict (cli.py) with a hand-written x-internal schema overlay (generate-schema) and no owning dataclass. SHARES MECHANISM WITH: WI-samif."  # 21f8
+- op: update  # 5c34
+  at: '2027-01-02T01:39:29Z'  # 5c34
+  by: agent  # 5c34
+  actor: jgstern_agent  # 5c34
+  clock: 11  # 5c34
+  nonce: 5c34  # 5c34
+  set: {}  # 5c34
+  add:  # 5c34
+    tags: [done_ish]  # 5c34

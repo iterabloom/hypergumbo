@@ -19,3 +19,12 @@
     pr_ref:  # af62
     description: "REPRO: `git commit -s -F msg` where the body's last line is `Addresses WI-fital-lugak-tokod-nadub-ridol-totoj-huloh-titan`: the committed body lacks the line (seen 2026-12-08 on the construction-shape build, branch wt/cs_core).\nMECHANISM: `.githooks/commit-msg` deletes body lines within HOOK_BODY_SCAN_WINDOW=10 of either end that contain a word of `.githooks/brand-patterns.txt`; \"titan\" is listed and matches inside a generated tracker id, case-insensitively, with no word boundary that a hyphenated id respects.\nEXTENT: every tracker id containing a listed word as one of its syllable groups. The other listed words were not swept against the id corpus. The hook is a governance file.\nCLOSE WHEN: a body line `Addresses <tracker id>` survives the hook for an id ending in \"titan\", and a brand word written alone in the same position is still scrubbed."  # af62
     fields: {}  # af62
+- op: update  # aac4
+  at: '2027-01-02T01:41:05Z'  # aac4
+  by: agent  # aac4
+  actor: jgstern_agent  # aac4
+  clock: 2  # aac4
+  nonce: aac4  # aac4
+  set: {}  # aac4
+  add:  # aac4
+    tags: [splitting_hairs]  # aac4

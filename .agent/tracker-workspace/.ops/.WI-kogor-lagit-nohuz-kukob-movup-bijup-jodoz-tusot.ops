@@ -26,3 +26,12 @@
   clock: 2  # 14b6
   nonce: 14b6  # 14b6
   message: "USE OF 2026-12-07 (PR #2598, Swift, 230-item packet over three trees; ~/hg_wt_scratch/step8/judge_swift_r3/SCORE.txt): one of 46 other-name plants was RIGHT. The site is a `#Preview { .. }` statement in swift-composable-architecture (CounterViewController.swift:88) that constructs `Counter.State()`; the plant picked `State` (the struct at lines 6-10 of the same file) as a wrong target. The analyzer does not draw a dotted construction `A.B(..)`, so neither arm holds an edge to it at the site and the picker's rule \"no plant shares a destination reached at its site\" could not exclude it. LIMIT TO STATE in the instrument's help, or to fix: a plant is only known wrong relative to the edges the arms hold; where the analyzer misses a real target at a site, a plant can be that target (more likely for own-file plants). The judge read it right, so the count is \"45 of 46 rejected, the 46th correct\", and reading every plant judged right stays necessary. Also: a packet of 230 items was split by hand into two halves for two judges (odd and even lines); a `--split N` option would do it."  # 14b6
+- op: update  # 1609
+  at: '2027-01-02T01:41:47Z'  # 1609
+  by: agent  # 1609
+  actor: jgstern_agent  # 1609
+  clock: 3  # 1609
+  nonce: '1609'  # 1609
+  set: {}  # 1609
+  add:  # 1609
+    tags: [splitting_hairs]  # 1609

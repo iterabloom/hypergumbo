@@ -20,3 +20,12 @@
     pr_ref:  # 498b
     description: "The C family strips include guards before labelling (`_without_include_guard`); the Pascal path added by 119eb2feb has no such step, so every routine in an include file wrapped in `{$IFNDEF X}{$DEFINE X} ... {$ENDIF}` carries the label `{$IFNDEF X}`, and renaming the guard macro moves all their ids. Repro: an `.inc` (or `.pas`) file `{$IFNDEF FOO_INC}{$DEFINE FOO_INC} function Run(x: Integer): Integer; begin Result := x; end; {$ENDIF}`, run `python -m hypergumbo_core run <dir>` with FOO_INC and again with BAR_INC, compare Run's id. Expected: one id (a guard is not an alternative). Source: the dotnet builder's B5 residual; I did not run this repro and did not check whether the Pascal analyzer reads `.inc` files at all. Fixing it removes a label from the hashed scope: a stable-id bump, owner-ruled. Not counted on a tree."  # 498b
     fields: {}  # 498b
+- op: update  # d51c
+  at: '2027-01-02T01:42:00Z'  # d51c
+  by: agent  # d51c
+  actor: jgstern_agent  # d51c
+  clock: 2  # d51c
+  nonce: d51c  # d51c
+  set: {}  # d51c
+  add:  # d51c
+    tags: [splitting_hairs]  # d51c

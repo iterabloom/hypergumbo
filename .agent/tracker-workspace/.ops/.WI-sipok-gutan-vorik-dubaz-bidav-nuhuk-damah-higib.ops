@@ -19,3 +19,12 @@
     pr_ref:  # ab1a
     description: "Found by the 2026-10-31 docstring staleness audit (dev 5f6b2af921): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_10312026/review and verify). Corpus impact not measured. SCRIPT_SRC_PATTERN r'<script\\s+[^>]*src\\s*=...' (html.py:114): <script data-src=\"lazy.js\"> yields an import of lazy.js. v11."  # ab1a
     fields: {}  # ab1a
+- op: update  # 85da
+  at: '2027-01-02T01:41:12Z'  # 85da
+  by: agent  # 85da
+  actor: jgstern_agent  # 85da
+  clock: 2  # 85da
+  nonce: 85da  # 85da
+  set: {}  # 85da
+  add:  # 85da
+    tags: [splitting_hairs]  # 85da

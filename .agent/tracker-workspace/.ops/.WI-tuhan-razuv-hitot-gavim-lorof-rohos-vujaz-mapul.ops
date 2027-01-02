@@ -26,3 +26,12 @@
   clock: 2  # 3d01
   nonce: 3d01  # 3d01
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/misc3/). VERDICT: CURRENT. Review 2026-11-01 at dev 100b6fbb6e: scripts/measure-analyzer-scaling.py and measure-survey-phase-split.py contain no 'cpu' (grep 0) and still sum duration_ms only (lines ~64-68, ~253-268). Producer side is live: a survey's analysis_runs carry cpu_ms (julia 47 ms wall / 16 ms cpu); WI-nuvam done (PR #1387). MECHANISM: consumer measurement scripts not updated for the producer's new cpu_ms field."  # 3d01
+- op: update  # 0731
+  at: '2027-01-02T01:41:20Z'  # 0731
+  by: agent  # 0731
+  actor: jgstern_agent  # 0731
+  clock: 3  # 0731
+  nonce: '0731'  # 0731
+  set: {}  # 0731
+  add:  # 0731
+    tags: [splitting_hairs]  # 0731

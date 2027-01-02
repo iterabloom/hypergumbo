@@ -19,3 +19,12 @@
     pr_ref:  # bd9e
     description: "Found by the 2026-11-07 docstring staleness audit (dev 4f2feb451b): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11072026/review, verify and blind). Corpus impact not measured. Named stages are stored only under their alias (dockerfile.py:182, :213), lookup at :339. FROM golang AS builder / FROM alpine / COPY --from=0 ... / COPY --from=builder ... gives only the builder edge. r23, v09."  # bd9e
     fields: {}  # bd9e
+- op: update  # a14a
+  at: '2027-01-02T01:40:50Z'  # a14a
+  by: agent  # a14a
+  actor: jgstern_agent  # a14a
+  clock: 2  # a14a
+  nonce: a14a  # a14a
+  set: {}  # a14a
+  add:  # a14a
+    tags: [splitting_hairs]  # a14a

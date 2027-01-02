@@ -19,3 +19,12 @@
     pr_ref:  # c847
     description: "OWNER'S QUESTION, left open when INV-raram closed. `hypergumbo social pull --from-git` names no repository, so it declares no analysis root, and core's rule (tool_path.resolve_outside) drops only relative PATH entries for it. A PATH entry that is ABSOLUTE and inside the directory the command is typed in (set by direnv, a virtualenv inside the repository, an exported node_modules/.bin) can still supply git.\nTHE CHOICE: (a) leave it: such an entry was put on PATH by the user, and core's rule is about a repository the run was asked to analyse, which pull is not; (b) treat the enclosing repository of the working directory as a root for pull. Cost of (b), by reading tool_path.enclosing_repository: typed in the home directory with no .git, the root is the home directory itself, and ~/.local/bin, pyenv shims and every other per-user bin directory are dropped, so git may not be found.\nNOT RUN: either behaviour. CLOSE WHEN: the owner chooses; under (b), a test in packages/hypergumbo-social/tests plants git in an absolute PATH entry inside the working directory's repository and it does not run, with the home-directory case decided and tested."  # c847
     fields: {}  # c847
+- op: update  # 9590
+  at: '2027-01-02T01:39:46Z'  # 9590
+  by: agent  # 9590
+  actor: jgstern_agent  # 9590
+  clock: 2  # 9590
+  nonce: '9590'  # 9590
+  set: {}  # 9590
+  add:  # 9590
+    tags: [splitting_hairs]  # 9590

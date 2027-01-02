@@ -49,3 +49,12 @@
   nonce: b48c  # b48c
   set:  # b48c
     description: "[REVIEW 2026-11-01, PARTLY-STALE] 2026-11-01 review on dev 100b6fbb6e: fixture emits exports A, B, C, X (export A=1 B=2 and bare export X fixed by 466d1cf8fa, WI-nasil). There is still no symbol for declare -x, typeset -x, local -x or readonly; _exported_variable_names returns [] for non-export keywords by design. The title's first two shapes are stale. (Original text below; the review entry in the thread has the evidence.)\n\nFOUND 2026-09-30 by the WI-nasil premise check (dry run group H); reproduced on dev b16e3e9271.\n\nTHE DEFECT. The bash analyzer's export arm (hypergumbo_lang_mainstream/bash.py ~1005-1030) reads only the FIRST assignment of an `export` statement and recognises only `export NAME=value`, so four ordinary declaration shapes emit no symbol:\n\nREPRO (scratch fixture env.sh, `hypergumbo survey`):\n    export A=1 B=2     -> A only; B is dropped\n    export X           -> nothing (bare export of an existing variable)\n    declare -x D=1     -> nothing\n    readonly R=1       -> nothing\n    export C=3         -> C (control)\n  Emitted names: [A, C] (kind export).\n\nWHY SEPARATE FROM WI-nasil. WI-nasil is about DUPLICATES (one Symbol per export statement, so a re-exported variable has several same-(path,name,kind) symbols); this is MISSING symbols. They share a code site and a modelling decision -- what one environment-variable declaration IS in the graph -- so whoever decides WI-nasil should decide these shapes in the same change. Dropping `B` in `export A=1 B=2` is data loss in a construct the analyzer already claims to handle.\n\nNOT CHECKED: `local -x`, `typeset -x`, `declare -r`, `export -f` (exporting a function), `export -n` (un-export), and whether taint's bash env-read sources depend on these symbols.\nRelated: WI-nasil (same site), WI-zihuf and WI-binod (bash environment-read modelling)."  # b48c
+- op: update  # 6fda
+  at: '2027-01-02T01:39:36Z'  # 6fda
+  by: agent  # 6fda
+  actor: jgstern_agent  # 6fda
+  clock: 6  # 6fda
+  nonce: 6fda  # 6fda
+  set: {}  # 6fda
+  add:  # 6fda
+    tags: [done_ish]  # 6fda

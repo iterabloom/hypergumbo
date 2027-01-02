@@ -20,3 +20,12 @@
     pr_ref:  # e4fc
     description: "REPRO (review fixture fx/q7, H.swift:15-16): `OperationQueue.init(name: \"w\")` with a repository `extension OperationQueue { init(name:) }` draws `calls -> OperationQueue.init` (0.85) and no instantiates; `OperationQueue.init(mid: 3)` with no visible init draws an unresolved `instantiates` to the stand-in.\nMECHANISM: the explicit-init path binds a repository extension's init as a member call before the construction path sees it; the construction path only handles what is left.\nEXTENT: the 7 edges of this shape on the three trees are all fully labelled calls (review); their targets were read right. The defect is the edge TYPE and the missing type record, not the target.\nCLOSE WHEN: both spellings of one construction are instantiates (to the stand-in of the library type, plus the init where one is chosen), and the 7 real edges keep their targets.\nEvidence: worker reports and maps under ~/hg_wt_scratch/step8/swift/ (p2/, r3/), the independent review ~/hg_wt_scratch/step8/swift_review2/REVIEW.md (fixtures fx/), the re-check ~/hg_wt_scratch/step8/swift_check3/CHECK.md. Found while building PR #2598 (Swift constructions, SCHEMA 0.28.0); not fixed there."  # e4fc
     fields: {}  # e4fc
+- op: update  # acfd
+  at: '2027-01-02T01:41:03Z'  # acfd
+  by: agent  # acfd
+  actor: jgstern_agent  # acfd
+  clock: 2  # acfd
+  nonce: acfd  # acfd
+  set: {}  # acfd
+  add:  # acfd
+    tags: [splitting_hairs]  # acfd

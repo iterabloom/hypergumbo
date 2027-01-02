@@ -28,3 +28,12 @@
   clock: 2  # 45d3
   nonce: 45d3  # 45d3
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/tool3/). VERDICT: CURRENT. Reviewed 2026-11-01 at 100b6fbb6e with a live repro on a temp 3-tier root (journal/XDG redirected): a WORKSPACE invariant copied into canonical, then reconcile() called 4 times, returned [id],[id],[],[]. Afterwards both copies read cross_tier_conflict=False and the item is still in ready(). trackerset.py:765-775 still sets the flag on a discarded compile_ops result. The cap trips after 2 calls because each call appends to both copies. Still latent: no production caller. MECHANISM: conflict state written to a transient compiled object and to an op kind compile_ops never folds into the flag."  # 45d3
+- op: update  # ed9c
+  at: '2027-01-02T01:39:50Z'  # ed9c
+  by: agent  # ed9c
+  actor: jgstern_agent  # ed9c
+  clock: 3  # ed9c
+  nonce: ed9c  # ed9c
+  set: {}  # ed9c
+  add:  # ed9c
+    tags: [splitting_hairs]  # ed9c

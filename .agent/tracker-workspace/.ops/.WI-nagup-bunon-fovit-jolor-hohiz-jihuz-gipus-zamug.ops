@@ -18,3 +18,12 @@
     pr_ref:  # 9963
     description: "REPRO (WI-sopab worker, 2026-12-05): survey okhttp with --backend scip-java. Index-only records (no syntax-side record to fold into): explicit Kotlin accessors (`get() = ...`, `private set`) 244, companion objects 129 (gradle_sample 1), data-class copy() (within the 90 \"same line, other name\" records). Property reads and writes become calls to the accessor method. Maps: ~/hg_wt_scratch/scipjava/build/measure/\n\nMECHANISM: the JVM merge key (jvm_merge_key.py) has no anchor for compiler-shaped Kotlin declarations (accessor -> its property, companion -> its owner, generated copy).\n\nEXTENT: okhttp and the recorded gradle_sample; other Kotlin generated members (componentN, equals/hashCode of data classes) not counted.\n\nCLOSE WHEN: each of the three kinds either folds into its syntax record or is kept index-only by a stated rule, on okhttp, counts re-taken."  # 9963
     fields: {}  # 9963
+- op: update  # 4428
+  at: '2027-01-02T01:40:50Z'  # 4428
+  by: agent  # 4428
+  actor: jgstern_agent  # 4428
+  clock: 2  # 4428
+  nonce: '4428'  # 4428
+  set: {}  # 4428
+  add:  # 4428
+    tags: [splitting_hairs]  # 4428

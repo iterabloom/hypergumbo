@@ -34,3 +34,18 @@
   nonce: 80af  # 80af
   set:  # 80af
     status: needs_human_review  # 80af
+- op: update  # ff9e
+  at: '2027-01-02T07:16:01Z'  # ff9e
+  by: agent  # ff9e
+  actor: jgstern_agent  # ff9e
+  clock: 4  # ff9e
+  nonce: ff9e  # ff9e
+  set:  # ff9e
+    status: todo_hard  # ff9e
+- op: discuss  # b4b2
+  at: '2027-01-02T07:16:01Z'  # b4b2
+  by: agent  # b4b2
+  actor: jgstern_agent  # b4b2
+  clock: 5  # b4b2
+  nonce: b4b2  # b4b2
+  message: "The owner decided: remove it (\"removing the language model: yes\", 2027-01-01). Merged 2027-01-02 as 710a4b58a to d019ec53c.\n\nChecked on dev d019ec53c, in an environment where torch and sentence-transformers are installed: `sketch ~/curriculum_repos/httpx -t 1000` exits 0, imports neither (python -X importtime, 0 lines) and peaks at 493 MB. `install-embeddings` and `uninstall-embeddings` exit 2 as unknown commands; `sketch --config-extraction` exits 2. No package declares the extra.\n\nPoints 1 and 2 are moot: the code that loaded the model and looked for its files is gone. Point 3 is moot for the two texts, which no longer depend on a cache.\n\nSTILL OPEN: the table of results is in the lab notebook, not in docs/measurements. It goes in as measurement 0034; then this closes."  # b4b2

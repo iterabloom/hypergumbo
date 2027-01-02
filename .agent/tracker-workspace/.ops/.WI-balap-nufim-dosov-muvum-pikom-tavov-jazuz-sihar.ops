@@ -33,3 +33,12 @@
   clock: 3  # 5d33
   nonce: 5d33  # 5d33
   message: "LIKELY THE SAME MECHANISM AS WI-mumos, not proven for the original failure (its seed was lost). Under Textual's wait_for_idle patched to return at once, applied to the whole of test_tui.py, TestBeforeScreenUnit::test_empty_submit_returns_none FAILED on unmodified dev (with every other LockScreen/BeforeScreen unit test) and PASSES after PR #1782, which waits for the target to be hit-testable before clicking. An order-dependent failure is what a load-dependent lost click looks like when the shuffle changes which tests run alongside it. Left open: closing needs the original order-dependence repro, which the item says is unrecoverable."  # 5d33
+- op: update  # 6527
+  at: '2027-01-02T01:39:33Z'  # 6527
+  by: agent  # 6527
+  actor: jgstern_agent  # 6527
+  clock: 4  # 6527
+  nonce: '6527'  # 6527
+  set: {}  # 6527
+  add:  # 6527
+    tags: [done_ish]  # 6527

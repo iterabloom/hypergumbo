@@ -26,3 +26,12 @@
   clock: 2  # 768c
   nonce: 768c  # 768c
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/docs1/). VERDICT: CURRENT. 2026-11-01 review at dev 100b6fbb6e: playbook with include_tasks emits imports edge with evidence_type 'include_tasks'; find_evidence_type returns None for include_tasks/import_tasks/include_role/import_role (include is registered). yaml_ansible.py:415/422 unchanged; value_flow._narrowed still narrows only IfExp arms. Premise holds. MECHANISM: evidence_type taken from parsed YAML key bounded only by a statement-level if-in guard that value_flow does not narrow. SHARES MECHANISM WITH: WI-rorap."  # 768c
+- op: update  # 0f0d
+  at: '2027-01-02T01:40:26Z'  # 0f0d
+  by: agent  # 0f0d
+  actor: jgstern_agent  # 0f0d
+  clock: 3  # 0f0d
+  nonce: 0f0d  # 0f0d
+  set: {}  # 0f0d
+  add:  # 0f0d
+    tags: [splitting_hairs]  # 0f0d

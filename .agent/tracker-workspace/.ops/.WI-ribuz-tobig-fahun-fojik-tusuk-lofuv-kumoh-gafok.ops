@@ -62,3 +62,12 @@
   clock: 7  # fbb3
   nonce: fbb3  # fbb3
   message: "Partly done, PR #2322 (2026-11-22): taint.parameter_seeds held THREE naive parses this item did not list: the own-file rule's two split(':')[1] and _symbol_start_line's split(':')[2]. For a route marker under a path with a colon the third raised ValueError and the first two compared truncated paths. All three now go through ir.symbol_path_slot; tests pin a colon in the path and a colon in the route name; three mutants killed. After it, core has one split(':')[1] left: profile.py (the module_importers fallback; the same loop also reads imported_module = parts[1] of an import edge's dst). Still open: profile.py, the private regexes in cli.py, ranking.py, linkers/js_module.py, the two docstrings with the retired slot order, the recurrence linter, and the count of real symbols with a colon in the path."  # fbb3
+- op: update  # 7867
+  at: '2027-01-02T01:39:32Z'  # 7867
+  by: agent  # 7867
+  actor: jgstern_agent  # 7867
+  clock: 8  # 7867
+  nonce: '7867'  # 7867
+  set: {}  # 7867
+  add:  # 7867
+    tags: [done_ish]  # 7867

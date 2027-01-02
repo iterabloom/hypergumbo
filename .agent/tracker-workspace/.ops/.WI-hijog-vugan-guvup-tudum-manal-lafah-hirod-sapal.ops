@@ -40,3 +40,12 @@
   clock: 4  # 0b8f
   nonce: 0b8f  # 0b8f
   message: "Fold 2026-12-02, second pass (owner: fold same-issue items at any priority among the multi-language items). Survivor; folded in: WI-hozur-rofan-zodor-rinan-gazih-kijig-ragig-lalun. The description opens with a header saying what came from where; this item's own text follows unchanged."  # 0b8f
+- op: update  # cbd2
+  at: '2027-01-02T01:40:20Z'  # cbd2
+  by: agent  # cbd2
+  actor: jgstern_agent  # cbd2
+  clock: 5  # cbd2
+  nonce: cbd2  # cbd2
+  set: {}  # cbd2
+  add:  # cbd2
+    tags: [splitting_hairs]  # cbd2

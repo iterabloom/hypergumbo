@@ -19,3 +19,12 @@
     pr_ref:  # 552a
     description: "Found by the 2026-11-07 docstring staleness audit (dev 4f2feb451b): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11072026/review, verify and blind). Corpus impact not measured. The call_expression branch (circom.py:626-655) uses only resolved[0] and emits confidence=0.85 (:651); only the component and main paths pass resolution_score=resolved[1] (:597). p/g.circom and q/g.circom both define function g; W's g(1) comes out at 0.85 in survey output while the equally ambiguous component edge is 0.6227. r20, v08."  # 552a
     fields: {}  # 552a
+- op: update  # e88e
+  at: '2027-01-02T01:41:32Z'  # e88e
+  by: agent  # e88e
+  actor: jgstern_agent  # e88e
+  clock: 2  # e88e
+  nonce: e88e  # e88e
+  set: {}  # e88e
+  add:  # e88e
+    tags: [splitting_hairs]  # e88e

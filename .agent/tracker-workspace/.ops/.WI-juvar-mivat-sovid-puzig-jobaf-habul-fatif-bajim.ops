@@ -33,3 +33,12 @@
   clock: 3  # 7a42
   nonce: 7a42  # 7a42
   message: "2027-01-01 (agent): `scripts/compare-surveys full` (merged, 4b9d0255d) now makes this item's check repeatable, with a different string hash seed for each run. Before the merge: ripgrep five times and 16 smaller repositories three times each, at different thread counts and hash seeds: byte-identical, type backends off.\n\nSTILL OPEN: one condition of the three. Top-path ties do not break by pattern: compact.py still takes `path_freq.most_common(...)` (four places), which breaks a tie by first sight. The output is stable between runs; the rule the item asks for is not there."  # 7a42
+- op: update  # 7b65
+  at: '2027-01-02T01:39:31Z'  # 7b65
+  by: agent  # 7b65
+  actor: jgstern_agent  # 7b65
+  clock: 4  # 7b65
+  nonce: 7b65  # 7b65
+  set: {}  # 7b65
+  add:  # 7b65
+    tags: [done_ish]  # 7b65

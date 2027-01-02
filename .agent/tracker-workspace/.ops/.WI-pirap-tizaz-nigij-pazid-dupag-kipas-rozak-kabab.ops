@@ -19,3 +19,12 @@
     pr_ref:  # b0e8
     description: "REPRO: on dev after PR #2575, survey nest with the scip-typescript backend on (the default when installed); list `references` edges whose source is a class and whose line is inside the class body.\nOBSERVED (3 on nest): `Reflector -> CreateDecoratorOptions` at services/reflector.service.ts:52, `ClientProxyFactory -> ClientKafkaProxy` at client-proxy-factory.ts:38 and `-> CustomClientOptions` at :40. Each token sits in an OVERLOAD SIGNATURE of the class's first method (`static createDecorator<TParam>(options?: CreateDecoratorOptions<TParam>): ...;` before the implementation).\nEXPECTED: no edge from the class (the reference belongs to the method, or to nothing: unresolved beats a guess).\nMECHANISM (my reading, not verified on the index bytes): a type's body is taken to start at its first member's Definition (scip/calls.py::type_body_starts). scip-typescript appears to write the method's Definition on one signature only, so the overload signatures before it are before the body start and count as the class's header.\nEXTENT: nest 3 of 18 class -> interface references; hocuspocus 0. Same mechanism, known from the fixtures and not seen on these two repositories: a decorator on a class's first member when that member has no extent. NOT CHECKED: class -> class and class -> type references in overload signatures (only the class -> interface ones were read); other repositories.\nCLOSE WHEN: a recorded or built index with an overloaded first method yields no `references` from the class for a token in an overload signature, and the nest list above is empty."  # b0e8
     fields: {}  # b0e8
+- op: update  # feb6
+  at: '2027-01-02T01:40:59Z'  # feb6
+  by: agent  # feb6
+  actor: jgstern_agent  # feb6
+  clock: 2  # feb6
+  nonce: feb6  # feb6
+  set: {}  # feb6
+  add:  # feb6
+    tags: [splitting_hairs]  # feb6

@@ -19,3 +19,12 @@
     pr_ref:  # 2c1b
     description: "Found by the 2026-10-31 docstring staleness audit (dev 5f6b2af921): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_10312026/review and verify). Corpus impact not measured. __pycache__ is in both the dependencies and cache sets (gitignore.py:74, 84), PATTERN_TO_CATEGORY is filled in set order (95-97), and the scan takes the first substring hit (115-122): venv/__pycache__/ is dependencies under seeds 1,3,4,6,7,8 and cache under 2,5; layout.xml, cabinet/, about.html come out build, catalog.txt logs. v11."  # 2c1b
     fields: {}  # 2c1b
+- op: update  # daa5
+  at: '2027-01-02T01:40:44Z'  # daa5
+  by: agent  # daa5
+  actor: jgstern_agent  # daa5
+  clock: 2  # daa5
+  nonce: daa5  # daa5
+  set: {}  # daa5
+  add:  # daa5
+    tags: [splitting_hairs]  # daa5

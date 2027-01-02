@@ -18,3 +18,12 @@
     pr_ref:  # ff09
     description: "REPRO (coherence worker, 2026-12-05, branch jgstern-agent/fix/scip-ts-coherence, recording packages/hypergumbo-lang-scip-typescript tests recorded/heritage_project/): with the scip-typescript backend on, the transitive relationship MyService -> IBase (IBase an ancestor of the implemented interface) and a field implementing an interface field each give an implements edge at line 0 with no syntax-arm twin.\n\nMECHANISM: scip-typescript writes is_implementation relationships for every ancestor and for members; the relationship carries no position, so edges.py stamps line 0, and only the direct heritage token is absorbed (absorb_heritage_references).\n\nEXTENT: the recording only; real repositories not counted; scip-python not checked.\n\nCLOSE WHEN: a transitive or member implementation relationship either carries a real line or is not emitted as a separate edge (decided and documented), shown on the recording, with counts on one real repository."  # ff09
     fields: {}  # ff09
+- op: update  # 4041
+  at: '2027-01-02T01:40:29Z'  # 4041
+  by: agent  # 4041
+  actor: jgstern_agent  # 4041
+  clock: 2  # 4041
+  nonce: '4041'  # 4041
+  set: {}  # 4041
+  add:  # 4041
+    tags: [splitting_hairs]  # 4041

@@ -162,3 +162,12 @@
   clock: 21  # acd3
   nonce: acd3  # acd3
   message: "RE-SCOPED AGAIN (2026-12-08): the Swift delegation part is done; the title now names the one thing left, Scala `new`, which is the owner's to decide. Not closed.\n\nDONE in PR #2602 (dev aed3456f4): a `self.init(..)` / `super.init(..)` delegation to an initializer declared in another file is a `calls` edge to the one initializer Swift could run there. THE EXPECTATION OF THE NOTE ABOVE, RE-RUN by me on merged dev (the same fixture, ~/hg_wt_scratch/step8/postmerge_2598/bajik; rc 0): `class Sub: Base { init() { super.init(x: 1) } }` in b.swift, `class Base { init(x: Int) {} }` in a.swift: `calls Sub.init -> Base.init` at a.swift:6, 0.90, own_type (it was an unresolved `calls -> external init`). The two `Widget(a:)` / `Widget(b:)` constructions still reach a.swift:2 and a.swift:3. The instance the note named, Alamofire Source/Core/DataRequest.swift:64 (`super.init` to `Request.init` in Request.swift), is among the 6 delegations bound on Alamofire (~/hg_wt_scratch/step11/reads/r2/swift_alamofire.deleg.tsv, line 1). On the three trees 6 / 5 / 36 delegations are newly bound; an independent reading of all 47 found each the initializer Swift runs.\n\nNOT ASSERTED: a delegation inside one file (bound by the analyzer's own rule; a wrong case is filed: WI-sanah-bizij-jonuv-pimah-pizoh-nokuf-sijob-zusud); a `self.init` under a library superclass (left unresolved; WI-pijum-lihig-nijir-madak-bakif-gagab-hojak-ludip); a class whose macro adds an initializer ends the `super.init` walk with nothing (WI-batip).\n\nRESIDUAL = this item now: Scala `new C(..)` reaches no `C.this` constructor. Measured before the build (step 8 ceiling, 2026-12-06) at one site per tree that a chosen constructor would newly bind; under the bar fixed beforehand it was not built. CLOSE WHEN: the owner rules that it is built at that size or is not, and the item is closed accordingly."  # acd3
+- op: update  # 3cb7
+  at: '2027-01-02T01:39:31Z'  # 3cb7
+  by: agent  # 3cb7
+  actor: jgstern_agent  # 3cb7
+  clock: 22  # 3cb7
+  nonce: 3cb7  # 3cb7
+  set: {}  # 3cb7
+  add:  # 3cb7
+    tags: [done_ish]  # 3cb7

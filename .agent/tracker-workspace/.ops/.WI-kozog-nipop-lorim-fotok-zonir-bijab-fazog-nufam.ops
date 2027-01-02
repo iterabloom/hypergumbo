@@ -21,3 +21,12 @@
     pr_ref:  # a862
     description: "The Markdown analyzer's `_LINK_PATTERN` has no rule for an image inside a link. A badge `[![CI](https://.../badge.svg)](https://.../ci.yml)` is emitted as a link named `![CI` (the text up to the inner `]`), and a badge with empty alt text is named `![`, so every such badge in a file has one name and they tie before the per-file occurrence split; the name says nothing about either target. Repro on the v21 branch tip 576d876dd: copy `~/hypergumbo_lab_notebook/bump_packet_11292026/fixtures/g3/pinap/tca/` (swift-composable-architecture README), `hypergumbo run <copy> --include-docs --out m.json`, then `tmpl/tools/ties.py m.json`; observed `markdown:README.md:3-3:![CI:link`, `4-4:![Slack:link`, and `5-5:![:link` / `6-6:![:link` in one pre-split tie group (hgstableid21:e26d2c8127b49b4a, :1f18cd4bad436e20); expected each badge named by its link URL (or alt text when present) with distinct ids. Corpus count not measured. Renaming the link changes its name slot and hash input: a stable-id bump, owner-ruled. Not checked: reference-style links `[x][ref]`, autolinks, images outside links."  # a862
     fields: {}  # a862
+- op: update  # 10d7
+  at: '2027-01-02T01:41:48Z'  # 10d7
+  by: agent  # 10d7
+  actor: jgstern_agent  # 10d7
+  clock: 2  # 10d7
+  nonce: 10d7  # 10d7
+  set: {}  # 10d7
+  add:  # 10d7
+    tags: [splitting_hairs]  # 10d7

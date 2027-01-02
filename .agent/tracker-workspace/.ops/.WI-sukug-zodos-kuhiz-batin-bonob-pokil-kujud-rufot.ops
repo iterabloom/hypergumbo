@@ -27,3 +27,12 @@
   clock: 2  # 8537
   nonce: '8537'  # 8537
   message: "2026-10-27: a production-path closure test exists (WI-ziruv, PR #1902): packages/hypergumbo-lang-mainstream/tests/test_axiom_falsification.py::test_a_bare_call_label_does_not_encode_resolution (8 strict xfails: go swift kotlin rust ruby csharp scala cpp). It XPASSes when this item is fixed; remove the mark in the fix PR."  # 8537
+- op: update  # 6dbf
+  at: '2027-01-02T01:41:16Z'  # 6dbf
+  by: agent  # 6dbf
+  actor: jgstern_agent  # 6dbf
+  clock: 3  # 6dbf
+  nonce: 6dbf  # 6dbf
+  set: {}  # 6dbf
+  add:  # 6dbf
+    tags: [splitting_hairs]  # 6dbf

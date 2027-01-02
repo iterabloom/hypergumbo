@@ -20,3 +20,12 @@
     pr_ref:  # 3d16
     description: "A D function template hashes its template parameter's name inside parameter types. Repro (closure/dg/probes/d_resid/a and b): `module a; void f(T)(T x) {}` gives f hgstableid21:abcdf49ec4ecafa7; the same file with `void f(U)(U x) {}` gives a72dd467a0318abd. Command: `python -m hypergumbo_core run <dir>`, read node f. Expected: one id (type parameters renamed by position, as the spec states for other languages and as WI-bubak did for them). Seen on a fixture only; no count on dub (the builder's arm did not separate this case). Fixing it changes the hashed text of every templated D callable whose parameter types use a template parameter: a stable-id bump, owner-ruled. Not checked: template parameters of aggregates (`struct S(T)`), template value parameters, mixin templates."  # 3d16
     fields: {}  # 3d16
+- op: update  # 9ec1
+  at: '2027-01-02T01:41:47Z'  # 9ec1
+  by: agent  # 9ec1
+  actor: jgstern_agent  # 9ec1
+  clock: 2  # 9ec1
+  nonce: 9ec1  # 9ec1
+  set: {}  # 9ec1
+  add:  # 9ec1
+    tags: [splitting_hairs]  # 9ec1

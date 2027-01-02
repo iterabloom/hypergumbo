@@ -19,3 +19,12 @@
     pr_ref:  # 30e1
     description: "REPRO: the symbol is named `B<T>::operator T*` and only the file contains it, not `B`.\nMECHANISM: cpp.py `_extract_function_name`: the operator_cast branch builds the name from the raw prefix and skips `_cpp_template_member_name`.\nEXTENT: out-of-class template conversion functions. runs_with_type is written, but the hop cannot reach the member because the type does not contain it.\nCLOSE WHEN: it is named `B::operator T*` and `B` contains it.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # 30e1
     fields: {}  # 30e1
+- op: update  # 6cd4
+  at: '2027-01-02T01:40:21Z'  # 6cd4
+  by: agent  # 6cd4
+  actor: jgstern_agent  # 6cd4
+  clock: 2  # 6cd4
+  nonce: 6cd4  # 6cd4
+  set: {}  # 6cd4
+  add:  # 6cd4
+    tags: [splitting_hairs]  # 6cd4

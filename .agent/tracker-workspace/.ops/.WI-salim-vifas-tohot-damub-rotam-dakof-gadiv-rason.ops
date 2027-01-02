@@ -1,0 +1,55 @@
+- op: create  # a1dd
+  at: '2027-01-02T02:10:32Z'  # a1dd
+  by: agent  # a1dd
+  actor: jgstern_agent  # a1dd
+  clock: 1  # a1dd
+  nonce: a1dd  # a1dd
+  data:  # a1dd
+    kind: work_item  # a1dd
+    title: "The five type backends share one runner and one description each, so a new one needs no copied code (only if the scip-dotnet and Scala trials are favourable)"  # a1dd
+    status: todo_hard  # a1dd
+    priority: 3  # a1dd
+    parent:  # a1dd
+    tags:  # a1dd
+    - backends  # a1dd
+    - scip  # a1dd
+    isbefore: []  # a1dd
+    duplicate_of: []  # a1dd
+    not_duplicate_of: []  # a1dd
+    pr_ref:  # a1dd
+    description: "GATE (owner, 2027-01-01): \"contingent on those trials being favorable\". Do not start before the scip-dotnet trial and the Scala trial have been run with the trial mode of WI-livas-goloh-jobup-dodiz-jarit-rivop-bozoh-rimut and their results are recorded here. WI-bitom-vurun-tazig-minug-hipid-sujum-gasar-hunaj holds the Scala measurement; the scip-dotnet trial has no item of its own, its result is written here. If the trials are unfavourable, close this as wont_do with the numbers.\n\nWHAT A TRIAL RECORDS: one real project, same revision and dependencies, with and without the index: correct targets gained, wrong targets introduced or removed, links lost, duplicate nodes, elapsed time, and what a reader sees when the index is incomplete. The sample includes a plausible wrong target. PROPOSED reading of \"favourable\", for the owner to confirm with the numbers in hand: at least one of the two shows enough correct new links, with few wrong ones, that we would build a backend for it.\n\nCONDITION. Adding a type backend means repeating code the five existing ones already hold, and adding its name by hand to several lists in core.\n\nMEASURED 2027-01-01 (scip-go against the other four; language names and docstrings removed; code lines also present in its closest match):\n- switching it on (gate.py): 14 of 14\n- overall run and error handling (analyzer.py): 39 of 76\n- starting the indexer (invoke.py): 45 of 101\n- translating the result (translate.py): 43 of 129\n23 files of hypergumbo-core mention scip-go by name; some may be comments only (not counted apart). The shared translator (hypergumbo_core.scip, about 2,300 lines) is already common to all five.\n\nWHAT TO BUILD\n1. One description per backend: program name, languages, how it is started, what it may run, how it is installed.\n2. One shared runner in core for the gate, the run, the error handling and the silence reasons.\n3. One common set of tests that every backend passes on its recorded indexes.\n4. The lists in core are derived from the descriptions. WI-vitim-pisuh-fimon-hihut-pahun-zizur-tofas-buval covers finding those lists.\n5. The five backends move onto it. Translation stays per language, except for parts that are the same in all.\n\ndocs/future/scip-generalization-vision.md recommends keeping one shared translator and one package per language. It was written when Rust was the only backend; this item keeps that shape and shares the repeated parts of the packages. Update that document with the change.\n\nCLOSE WHEN: the gate above is met; all five backends use the shared runner and descriptions; the nodes and edges of every recorded index are unchanged; and a test adds a made-up backend from its description alone, with no edit to a list in core."  # a1dd
+    fields: {}  # a1dd
+- op: update  # c504
+  at: '2027-01-02T02:25:31Z'  # c504
+  by: agent  # c504
+  actor: jgstern_agent  # c504
+  clock: 2  # c504
+  nonce: c504  # c504
+  set:  # c504
+    title: "The five type backends share one runner and one description each, so a new one needs no copied code (only if the scip-dotnet and scip-clang trials are favourable)"  # c504
+    description: "GATE (owner, 2027-01-01): \"contingent on those trials being favorable\". The trials are scip-dotnet (C#) and scip-clang (C and C++), changed by the owner the same day from scip-dotnet and Scala. Do not start before both have been run with the trial mode of WI-livas-goloh-jobup-dodiz-jarit-rivop-bozoh-rimut and their results are recorded here. Neither trial has an item of its own. If they are unfavourable, close this as wont_do with the numbers. A Scala trial (WI-bitom-vurun-tazig-minug-hipid-sujum-gasar-hunaj) is an optional extra and holds nothing up.\n\nWHY THESE TWO: the development notes of 2026-12-30 rank them next (8th and 9th in their backlog) and their second demonstration runs through both languages. Try scip-clang on a real firmware project, and early: it needs a JSON compilation database, and firmware built with an unusual compiler may not index. Its binaries are for x86_64 Linux and arm64 macOS. scip-dotnet needs .NET 8. (Both projects' READMEs, read 2027-01-01.)\n\nWHAT A TRIAL RECORDS: one real project, same revision and dependencies, with and without the index: correct targets gained, wrong targets introduced or removed, links lost, duplicate nodes, elapsed time, and what a reader sees when the index is incomplete. The sample includes a plausible wrong target. PROPOSED reading of \"favourable\", for the owner to confirm with the numbers in hand: at least one of the two shows enough correct new links, with few wrong ones, that we would build a backend for it.\n\nWHAT A DESCRIPTION MUST SAY ABOUT RUNNING CODE. Read 2027-01-01 in the source of scip-dotnet v0.2.16 and scip-clang v0.4.3; neither was run.\n- scip-dotnet runs the repository's code. It starts `dotnet restore` in the project, then opens the project through MSBuild (`MSBuildWorkspace`), which evaluates project files that can define build steps; packages can add build steps and code generators. `--skip-dotnet-restore` leaves the MSBuild load. It is a trust grant, as rust-analyzer and scip-java are (ADR-0045 rulings 5 and 9).\n- scip-clang parses the code itself and builds nothing, but it starts the compiler named in each command of `compile_commands.json` (`-print-resource-dir`, then `-print-search-dirs`), and that path may lie inside the repository. Making the file is a second way in: CMake runs the project's scripts, and recording a Make build runs the build.\nSo one yes-or-no flag (`executes_analysed_code`) does not describe scip-clang: its answer depends on the compile file. The description must be able to state the condition and the check that settles it. An index given with `--scip-index` starts nothing here.\n\nCONDITION. Adding a type backend means repeating code the five existing ones already hold, and adding its name by hand to several lists in core.\n\nMEASURED 2027-01-01 (scip-go against the other four; language names and docstrings removed; code lines also present in its closest match):\n- switching it on (gate.py): 14 of 14\n- overall run and error handling (analyzer.py): 39 of 76\n- starting the indexer (invoke.py): 45 of 101\n- translating the result (translate.py): 43 of 129\n23 files of hypergumbo-core mention scip-go by name; some may be comments only (not counted apart). The shared translator (hypergumbo_core.scip, about 2,300 lines) is already common to all five.\n\nWHAT TO BUILD\n1. One description per backend: program name, languages, how it is started, what it may run (with its condition, as above), how it is installed.\n2. One shared runner in core for the gate, the run, the error handling and the silence reasons.\n3. One common set of tests that every backend passes on its recorded indexes.\n4. The lists in core are derived from the descriptions. WI-vitim-pisuh-fimon-hihut-pahun-zizur-tofas-buval covers finding those lists.\n5. The five backends move onto it. Translation stays per language, except for parts that are the same in all.\n\ndocs/future/scip-generalization-vision.md recommends keeping one shared translator and one package per language. It was written when Rust was the only backend; this item keeps that shape and shares the repeated parts of the packages. Update that document with the change.\n\nCLOSE WHEN: the gate above is met; all five backends use the shared runner and descriptions; the nodes and edges of every recorded index are unchanged; and a test adds a made-up backend from its description alone, with no edit to a list in core."  # c504
+- op: discuss  # a019
+  at: '2027-01-02T02:25:31Z'  # a019
+  by: agent  # a019
+  actor: jgstern_agent  # a019
+  clock: 3  # a019
+  nonce: a019  # a019
+  message: "Owner, 2027-01-01: the trials that gate this item are scip-dotnet and scip-clang. Scala is an optional extra and no longer blocks it."  # a019
+- op: update  # 67ad
+  at: '2027-01-02T02:26:00Z'  # 67ad
+  by: agent  # 67ad
+  actor: jgstern_agent  # 67ad
+  clock: 4  # 67ad
+  nonce: 67ad  # 67ad
+  set: {}  # 67ad
+  add:  # 67ad
+    isbefore: [WI-sarun-mivom-jupip-moguh-hiduh-vazal-gipiv-hulib]  # 67ad
+- op: update  # fd76
+  at: '2027-01-02T02:26:01Z'  # fd76
+  by: agent  # fd76
+  actor: jgstern_agent  # fd76
+  clock: 5  # fd76
+  nonce: fd76  # fd76
+  set: {}  # fd76
+  add:  # fd76
+    isbefore: [WI-nomup-gakut-pilup-kazom-zakik-rajan-parur-pufom]  # fd76

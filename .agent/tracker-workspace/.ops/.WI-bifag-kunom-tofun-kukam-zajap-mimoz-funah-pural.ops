@@ -20,3 +20,12 @@
     pr_ref:  # 61f3
     description: "Found by the 2026-10-31 docstring staleness audit (dev 5f6b2af921): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_10312026/review and verify). Corpus impact not measured. serve_duress.py:135-138 checks only handler is None. handler = 42 loads, isinstance(h, DuressHandler) is False, and call_on_duress_login then returns False quietly, so a broken hook looks armed. Latent: nothing wires the module yet. v09."  # 61f3
     fields: {}  # 61f3
+- op: update  # 59cd
+  at: '2027-01-02T01:40:01Z'  # 59cd
+  by: agent  # 59cd
+  actor: jgstern_agent  # 59cd
+  clock: 2  # 59cd
+  nonce: 59cd  # 59cd
+  set: {}  # 59cd
+  add:  # 59cd
+    tags: [splitting_hairs]  # 59cd

@@ -19,3 +19,12 @@
     pr_ref:  # f8ef
     description: "REPRO: survey ~/curriculum_repos/libzmq (tree-sitter): `poll_t::poll_t` has an `instantiates` edge to the class `zmq::pollset_t` at its line 17 (poll.hpp:69 declares a class-local `typedef std::vector<pollfd> pollset_t`), and `pollset_t::pollset_t` one at line 18 (pollset.hpp:57 `::pollset_t pollset_fd`, the system type). Map: ~/hg_wt_scratch/cshape/core/after/cpp_libzmq.json.gz.\nMECHANISM: the C++ member-initializer construction stubs resolve the member's written type name without the class scope (a local typedef shadows the namespace class) or the global `::` qualifier.\nEXTENT: 2 edges on libzmq; other C++ trees not swept.\nCLOSE WHEN: neither edge is drawn on libzmq, and a fixture with a class-local typedef and a `::T` member each draw no edge to a namespace class of that name."  # f8ef
     fields: {}  # f8ef
+- op: update  # b11b
+  at: '2027-01-02T01:40:28Z'  # b11b
+  by: agent  # b11b
+  actor: jgstern_agent  # b11b
+  clock: 2  # b11b
+  nonce: b11b  # b11b
+  set: {}  # b11b
+  add:  # b11b
+    tags: [splitting_hairs]  # b11b

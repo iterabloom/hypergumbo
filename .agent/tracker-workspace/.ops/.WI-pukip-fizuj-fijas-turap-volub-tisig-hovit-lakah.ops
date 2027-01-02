@@ -25,3 +25,12 @@
   clock: 2  # dc45
   nonce: dc45  # dc45
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/taint4/). VERDICT: CURRENT. Re-checked at dev 100b6fbb6e (rust.py changed by WI-lirik/WI-silam, not on this path): fixture impl Server: self.handle(1) -> Server.handle {call_construct: function}; Self::assoc(2) -> {function, receiver: qualified}; free(3) -> {function}; a call only inside println!(\"{}\", self.other(4)) -> Server.other with no call_construct. rust.py:3507 still stamps {call_construct: function}. Both halves reproduce; the A/B is still unmeasured. MECHANISM: rust short-name fallback stamps call_construct=function regardless of receiver, and macro-token-tree calls get no construct. SHARES MECHANISM WITH: WI-dogid."  # dc45
+- op: update  # 19c8
+  at: '2027-01-02T01:41:03Z'  # 19c8
+  by: agent  # 19c8
+  actor: jgstern_agent  # 19c8
+  clock: 3  # 19c8
+  nonce: 19c8  # 19c8
+  set: {}  # 19c8
+  add:  # 19c8
+    tags: [splitting_hairs]  # 19c8

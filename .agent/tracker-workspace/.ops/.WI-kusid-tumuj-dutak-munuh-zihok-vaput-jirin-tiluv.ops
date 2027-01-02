@@ -18,3 +18,12 @@
     pr_ref:  # b454
     description: "FOUND by archaeology round 7 (reviewer group G02, 2026-12-27), reproduced by me through the command line on dev 382d681eb.\n\nREPRO (scratch XDG homes):\n  hypergumbo social follow abab...ab (64 hex) --label \"$(printf 'a\\177b')\"   -> exit 0, prints \"following\"\n  hypergumbo social following                                               -> exit 2:\n    \"hypergumbo social: <config>/hypergumbo/social/follows.toml is not valid TOML (Illegal character '\\x7f' (at line 5, column 11))\"\n  Every later command that reads the follow list fails the same way until the file is edited by hand.\n\nMECHANISM: lists._write_table writes each string with json.dumps(value, ensure_ascii=False). JSON escapes U+0000 to U+001F and leaves U+007F raw; a TOML basic string may not hold a raw U+007F, so tomllib refuses the whole file. The value is the reader's own --label.\n\nEXTENT. Shown: `social follow --label`. Same writer, NOT RUN: `social refuse --label`, `social sources add --label` (both pass their label to the same function), and every other string the list files hold (a URL, a basis). NOT CHECKED: other characters JSON leaves raw that TOML refuses.\n\nCLOSE WHEN: a label holding U+007F is either refused at the command with a message that names it, or written escaped, and in both cases the list reads back; a test through the command covers follow, refuse and sources add; and the FILE FORMAT sentence of the lists.py module docstring (which states today's behaviour) is changed with it."  # b454
     fields: {}  # b454
+- op: update  # fcc9
+  at: '2027-01-02T01:40:35Z'  # fcc9
+  by: agent  # fcc9
+  actor: jgstern_agent  # fcc9
+  clock: 2  # fcc9
+  nonce: fcc9  # fcc9
+  set: {}  # fcc9
+  add:  # fcc9
+    tags: [splitting_hairs]  # fcc9

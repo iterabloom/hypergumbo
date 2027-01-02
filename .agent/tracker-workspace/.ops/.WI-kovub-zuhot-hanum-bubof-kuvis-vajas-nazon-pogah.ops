@@ -18,3 +18,12 @@
     pr_ref:  # 9eea
     description: "FOUND by archaeology round 7 (reviewer group G01, 2026-12-27). Prose the round could not change, because the check that keeps a prose PR to prose counts these as code, or because the files were not the round's. None was re-read by me beyond the lines cited.\n\n(a) packages/hypergumbo-core/src/hypergumbo_core/ir.py: four bare strings placed under module-level assignments (NodeId, VALID_DATA_DIRECTIONS, VALID_CONFIDENCE_SOURCES, LEGACY_DESERIALIZED_SENTINEL) tell history (eleven producer sites, a \"~566\" call-site count, a deleted value). Two state something false: the NodeId string's list of minting factories omits id_with_column, and it says some producers keep a hand-built id while HAND_BUILT_NODE_IDS in test_id_newtypes.py is empty. Replacement text is in ~/hypergumbo_lab_notebook/archaeology_round7_12272026/reports/G01.md.\n(b) the Edge class docstring in ir.py describes the attribute `confidence` twice.\n(c) packages/hypergumbo-core/src/hypergumbo_core/linkers/database_query.py:491 and linkers/graphql_resolver.py:537: a comment says the code reads `discovery_language` there; no such read follows.\n(d) Seen and not touched, history in files outside the round: scripts/lib/pr-target.sh header (a governance-listed library's neighbour; check before editing), cli.py:1215-1217, module_sets.py module docstring, tests/test_fork_import_lock.py module docstring, and hypergumbo-social's policy.py, vouch.py and cli.py.\n\nCLOSE WHEN: (a) to (c) are corrected (a bare string under a constant is a code change to the prose check, so this is an ordinary PR, not a prose round), and (d) is either taken by the next archaeology round or read and found present-tense."  # 9eea
     fields: {}  # 9eea
+- op: update  # 3831
+  at: '2027-01-02T01:40:32Z'  # 3831
+  by: agent  # 3831
+  actor: jgstern_agent  # 3831
+  clock: 2  # 3831
+  nonce: '3831'  # 3831
+  set: {}  # 3831
+  add:  # 3831
+    tags: [splitting_hairs]  # 3831

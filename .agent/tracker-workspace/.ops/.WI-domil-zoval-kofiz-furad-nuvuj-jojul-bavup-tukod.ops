@@ -20,3 +20,12 @@
     pr_ref:  # 62eb
     description: "Construct: a Julia parameter type with a lower bound, `f(x::Vector{>:T})` under `import Foo: T`, against the same function written `Vector{>:Foo.T}`. PR #2473 (the v21 pull request) folds the `<:` form (`_julia_canonical_type` spaces `<:` before `canonical_type_names`, because the shared chain regex never reads a name right after `:`); `>:` has the same hole and is not handled. Repro: two roots, each with m.jl = `module M` / `import Foo: T` / `f(x::Vector{>:T}) = 1` / `end`, the second with `>:Foo.T`; `python -m hypergumbo_core run <dir> --out m.json` on tip 576d876dd: f = hgstableid21:feb67bb7bccd8d4d vs 3ab5188ea1d08483. Control with `<:`: both 9565cda4b6fba365. Expected: one id. Seen: probe fixture only. Fixing it changes a stable-id hash input: a stable-id bump, owner-ruled. Not checked: `>:` in struct field types and in where-clauses."  # 62eb
     fields: {}  # 62eb
+- op: update  # b211
+  at: '2027-01-02T01:41:39Z'  # b211
+  by: agent  # b211
+  actor: jgstern_agent  # b211
+  clock: 2  # b211
+  nonce: b211  # b211
+  set: {}  # b211
+  add:  # b211
+    tags: [splitting_hairs]  # b211

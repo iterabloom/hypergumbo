@@ -19,3 +19,12 @@
     pr_ref:  # d691
     description: "When a routine holds two nested routines of one name in the two branches of `{$IFDEF X} ... {$ELSE} ... {$ENDIF}`, tree-sitter-pascal's error recovery drops the outer routine, so it emits no symbol and its calls lose their caller. Repro shape (from the dotnet builder, seen while building fixture WI-zisam_b5): `procedure Outer; {$IFDEF X} procedure Inner; begin end; {$ELSE} procedure Inner; begin end; {$ENDIF} begin Inner; end;` in a unit's implementation; run `python -m hypergumbo_core run <dir>` and look for Outer. Expected: Outer and both Inner alternatives. I did not run this repro. The cause is the grammar, so the fix is a grammar fix or a text fallback before parse; new nodes only, no existing hash input changes. Not checked: the same shape with `{$IF}` / `{$ELSEIF}`, or at unit level."  # d691
     fields: {}  # d691
+- op: update  # a705
+  at: '2027-01-02T01:41:53Z'  # a705
+  by: agent  # a705
+  actor: jgstern_agent  # a705
+  clock: 2  # a705
+  nonce: a705  # a705
+  set: {}  # a705
+  add:  # a705
+    tags: [splitting_hairs]  # a705

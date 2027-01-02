@@ -21,3 +21,12 @@
     pr_ref:  # 702d
     description: "When a Dart file defines one name twice (a redefinition, or two methods of one name in a class), the first definition's calls are dropped and only the later definition gets its calls edges. Repro on the v21 branch tip 576d876dd: `/tmp/a.dart` = `void a() {}` / `void b() {}` / `void f() { a(); }` / `void f() { b(); }`, `python -c \"from pathlib import Path; from hypergumbo_lang_common.dart import analyze_dart; ...\"`; observed one calls edge `4-4:f -> b`; expected also `3-3:f -> a`. With different names (`f` and `g`) both edges appear. Same on one line (`void f() { a(); } void f() { b(); }`: `f@18 -> b` only) and for `class K { void m() { a(); } void m() { b(); } }`. The base arm shows it too (twins builder). Cause not read (my guess, unverified: a name-keyed body or caller map in which the later definition overwrites the earlier). A fix adds edges, moves no id: no bump. Not checked: real Dart trees (the Dart analyzer emits few calls on sherpa-onnx flutter, WI-honoh)."  # 702d
     fields: {}  # 702d
+- op: update  # ec62
+  at: '2027-01-02T01:41:48Z'  # ec62
+  by: agent  # ec62
+  actor: jgstern_agent  # ec62
+  clock: 2  # ec62
+  nonce: ec62  # ec62
+  set: {}  # ec62
+  add:  # ec62
+    tags: [splitting_hairs]  # ec62

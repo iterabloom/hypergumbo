@@ -21,3 +21,12 @@
     pr_ref:  # 7967
     description: "Construct: a type name written with needless backquotes in a parameter, field or return annotation: `struct \\`Type\\` { func m() {} }`, `func f(x: \\`Type\\`) { x.m() }`. PR #2473 (the v21 pull request) unescapes declared names and call sites (commits 97713bea0, 597ade76b) but not type texts. Repro on 576d876dd: analyze_swift on `struct S { func f(x: \\`Type\\`) {} }` gives S.f d391903f6a833f74 and with `x: Type` 008c278c2ac8eacb (one declaration, two ids); a CLI run on the first construct leaves `x.m()` a stand-in at 0.5, while `func g(y: Type) { y.m() }` binds Type.m at 0.85 (receiver_type). Expected: type texts go through the same unescaping reader before hashing and receiver typing. Fixing the hash moves the ids of callables that write such a type: a stable-id bump, owner-ruled. Reported by the swift builder; seen on fixtures, not counted on a corpus. Not checked: generic arguments (`[\\`Type\\`]`)."  # 7967
     fields: {}  # 7967
+- op: update  # f998
+  at: '2027-01-02T01:41:36Z'  # f998
+  by: agent  # f998
+  actor: jgstern_agent  # f998
+  clock: 2  # f998
+  nonce: f998  # f998
+  set: {}  # f998
+  add:  # f998
+    tags: [splitting_hairs]  # f998

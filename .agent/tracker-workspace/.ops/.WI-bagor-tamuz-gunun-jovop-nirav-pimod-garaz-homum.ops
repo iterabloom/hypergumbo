@@ -28,3 +28,12 @@
   clock: 2  # 0a10
   nonce: 0a10  # 0a10
   message: "2026-10-25: WI-gidid (install advice in skip_reason; 4 of 40 dependency_unavailable sites carry it, and WI-pakof's grammar_distribution() allows one shared helper) edits the same free-text skipped_passes[].reason field. Sequence or fold together."  # 0a10
+- op: update  # 267a
+  at: '2027-01-02T01:39:58Z'  # 267a
+  by: agent  # 267a
+  actor: jgstern_agent  # 267a
+  clock: 3  # 267a
+  nonce: 267a  # 267a
+  set: {}  # 267a
+  add:  # 267a
+    tags: [splitting_hairs]  # 267a

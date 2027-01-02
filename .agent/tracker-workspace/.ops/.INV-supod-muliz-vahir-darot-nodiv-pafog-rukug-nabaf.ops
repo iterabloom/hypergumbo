@@ -19,3 +19,12 @@
     fields:  # 5af4
       statement: "Every write reaches its zone's wrapper: a write landing in the hypergumbo cache goes through a user_cache wrapper, never a user_out one"  # 5af4
       root_cause: "run_survey defaults out_path to the cache dir but writes through user_out_* unconditionally; the wrapper is chosen by the code path, not by who supplied the path"  # 5af4
+- op: update  # 995a
+  at: '2027-01-02T01:39:54Z'  # 995a
+  by: agent  # 995a
+  actor: jgstern_agent  # 995a
+  clock: 2  # 995a
+  nonce: 995a  # 995a
+  set: {}  # 995a
+  add:  # 995a
+    tags: [splitting_hairs]  # 995a

@@ -41,3 +41,12 @@
   nonce: 0cf3  # 0cf3
   set:  # 0cf3
     description: "[REVIEW 2026-11-01, PARTLY-STALE] 2026-11-01 review at dev 100b6fbb6e: trigger (1) (ruling 1 in full) still unshipped - dataflow.annotate_dataflow_ast still builds line_modes/library_modes_by_line; no ast_name_read rule in spec_validator (ruling 5). Step 1 premise is partly stale: MetaKeySpec('channel') exists (axis_meta_keys.py:578, WI-pozom 173e539114) but carries only the conduit referent, not the join-key / literal-vs-inferred-confidence semantics; the spec Meta-fields list still lacks a channel row, and ADR-0015's standing table still says only channel_kind is registered. (Original text below; the review entry in the thread has the evidence.)\n\n**Trigger:** BOTH conditions: (1) the ADR-0038 access_mode rebuild has shipped (per-edge AST-role derivation replacing dataflow.py's line-granular classifier; bridge constants evicted to data_direction; applicability matrix in MetaKeySpec), and (2) the two unique-law relocations below have landed. Until (1), ADR-0015 §4/§5 are the only accurate description of SHIPPING behavior — stubbing earlier points ~40 live code/test/YAML citations at a tombstone.\n\n**Scope:** relocate the two surviving unique-law sections, then reduce ADR-0015 to a 0025/0026-style stub:\n\n1. §2 channel model → register MetaKeySpec('channel', ...) in axis_meta_keys.py carrying the join-key + literal-vs-inferred-confidence semantics, and add a 'channel' entry to the spec's Meta-fields list (~spec:824-838). Today axis_meta_keys registers only channel_kind and the spec omits channel entirely; ADR-0038 references the model by pointer only.\n2. §6/§6.1 forward-slice admission law (option-1 rule, option-2/3 deferral evidence tables, would_admit_dst_reader re-evaluation trigger) → a dedicated slicing-admission ADR or an explicit ADR-0038 appendix; retarget the section-number citations at spec:1069/1075, CHANGELOG:816, and slice.py. Note: ADR-0038 ruling 3 empties the population the would_admit_dst_reader trigger monitors — re-evaluate the trigger's terms when relocating.\n3. §1 vocabulary and §3 representation need no move (already carried by ir.py/edge_types.py/concept-axes.md).\n4. Stub ADR-0015; update the README index row.\n\n**Source:** 2026-06-11 supersession audit; per-section verdicts in ADR-0015's amendment table (PR #4184)."  # 0cf3
+- op: update  # b6b5
+  at: '2027-01-02T01:41:58Z'  # b6b5
+  by: agent  # b6b5
+  actor: jgstern_agent  # b6b5
+  clock: 5  # b6b5
+  nonce: b6b5  # b6b5
+  set: {}  # b6b5
+  add:  # b6b5
+    tags: [splitting_hairs]  # b6b5

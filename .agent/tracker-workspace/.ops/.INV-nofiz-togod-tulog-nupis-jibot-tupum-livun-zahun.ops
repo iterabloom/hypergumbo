@@ -21,3 +21,12 @@
     fields:  # e0dc
       statement: "The ranking of nodes counts each call once: a stub another edge answered adds nothing to its caller's out-degree."  # e0dc
       root_cause: "rank_symbols runs before finalize, where the answered stub is still in the edge list beside the edge that answered it."  # e0dc
+- op: update  # 8a53
+  at: '2027-01-02T01:39:53Z'  # 8a53
+  by: agent  # 8a53
+  actor: jgstern_agent  # 8a53
+  clock: 2  # 8a53
+  nonce: 8a53  # 8a53
+  set: {}  # 8a53
+  add:  # 8a53
+    tags: [splitting_hairs]  # 8a53

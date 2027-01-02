@@ -19,3 +19,12 @@
     pr_ref:  # f09d
     description: "REPRO: `construction_calls` on /home/jgstern_agent/hg_wt_scratch/cshape/analyzers/R/fx_fs_after.json.gz gives `(make, Box.new, line 14)` for `Box(1)`, a site the primary constructor takes.\nMECHANISM: an F# primary constructor has no symbol, so a site that selects it looks like one that chose none, and \"chose none\" reaches every additional `new`. Predates WI-fital. Delegating `new`s also reach themselves.\nEXTENT: F# only, fixture only (no F# corpus tree available).\nCLOSE WHEN: a primary-constructor site on the fixture reaches no additional constructor."  # f09d
     fields: {}  # f09d
+- op: update  # 0ff9
+  at: '2027-01-02T01:41:17Z'  # 0ff9
+  by: agent  # 0ff9
+  actor: jgstern_agent  # 0ff9
+  clock: 2  # 0ff9
+  nonce: 0ff9  # 0ff9
+  set: {}  # 0ff9
+  add:  # 0ff9
+    tags: [splitting_hairs]  # 0ff9

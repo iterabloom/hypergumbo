@@ -50,3 +50,12 @@
   clock: 5  # dd19
   nonce: dd19  # dd19
   message: "Re-scoped after PR #2614. Done there: the registry text of instantiates and call_construct=constructor, the spec paragraph, ADR-0064 (a section for the 2026-12-08 ruling), construction.py's module docstring and the analyzers' comments state one rule (dst is the type, never a callable; the chosen initializer is a marked calls). Not done, and now this item's whole scope: whether a delegation (C++ base-class and delegating constructor initializers, Swift self.init/super.init, Python super().__init__, Ruby super) is a construction or a call. CLOSE WHEN: the owner rules the delegation label, and the record states it."  # dd19
+- op: update  # c232
+  at: '2027-01-02T01:39:35Z'  # c232
+  by: agent  # c232
+  actor: jgstern_agent  # c232
+  clock: 6  # c232
+  nonce: c232  # c232
+  set: {}  # c232
+  add:  # c232
+    tags: [done_ish]  # c232

@@ -19,3 +19,12 @@
     pr_ref:  # 5963
     description: "REPRO: on the construction-edge-shape branch (WI-fital), surveys under /home/jgstern_agent/hg_wt_scratch/cshape/analyzers/S/after/: Alamofire has 84 marked constructor `calls` drawn by the Swift analyzer that carry `access_mode` and 755 drawn by the inherited-calls pass that carry none; swift-composable-architecture 14 against 626; Polly 35 C#-drawn; postal 33 of 58 Ruby-drawn.\nMECHANISM: `annotate_dataflow` stamps ADR-0038 `access_mode` on the analyzers' call edges before the linkers run, so an edge of one meaning carries the key or not by which producer drew it. `instantiates` was exempt; the marked constructor `calls` is not. The same split applies to every call the pass draws against one an analyzer draws, not only constructions (not counted).\nEXTENT: counted on the four trees above for marked constructor calls only.\nCLOSE WHEN: on Alamofire, the marked constructor `calls` edges either all carry `access_mode` or none do, whichever producer drew them, and the rule is stated where `access_mode`'s applicability is."  # 5963
     fields: {}  # 5963
+- op: update  # c883
+  at: '2027-01-02T01:39:59Z'  # c883
+  by: agent  # c883
+  actor: jgstern_agent  # c883
+  clock: 2  # c883
+  nonce: c883  # c883
+  set: {}  # c883
+  add:  # c883
+    tags: [splitting_hairs]  # c883

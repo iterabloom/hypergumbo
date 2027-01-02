@@ -21,3 +21,12 @@
     pr_ref:  # 07a5
     description: "WHAT\nIn `_resolve_site2` (linkers/inherited_calls.py), step 2b binds a call to a field or property of that name declared on the settled type. When that (caller, member) pair already exists, the loop skips it and control falls through to step 3, whose premise is \"the method is nowhere on the type's chain\". For a language in `_SITE2_TYPE_USE_LANGS` (Java only) step 3 then mints a `uses` edge from the caller to the type.\n\nSo the same call gives different output by who held the calls edge first: if this linker binds the member, one `calls` edge and no `uses` edge; if another producer already holds the `calls` edge to the member, the linker adds a `uses` edge to the type. Steps 1 and 2 return None in the same situation.\n\nEVIDENCE\nRead in code on dev 4515b7fc2 (step 2b: `if member is not None and not existing_call_pairs.answered(edge, member.id): return declared_on_the_type(...)`; no return when the pair is answered). NOT reproduced: no fixture or repository run shows the extra edge. It needs a Java call on a settled-type receiver to a field or property of the call's name, with the calls edge to that member already present (a second stub of the same caller to the same member is enough).\n\nSince PR #2526 the answered pair is also stated on the stub (`meta.consumed_by`), so the stub is marked superseded AND a `uses` edge is minted for it.\n\nFIX DIRECTION\nReturn None from step 2b when the pair is answered, as steps 1 and 2 do. A test per outcome: member bound (calls edge, no uses edge); member pair already held (no edge, consumption stated)."  # 07a5
     fields: {}  # 07a5
+- op: update  # 8fa1
+  at: '2027-01-02T01:41:18Z'  # 8fa1
+  by: agent  # 8fa1
+  actor: jgstern_agent  # 8fa1
+  clock: 2  # 8fa1
+  nonce: 8fa1  # 8fa1
+  set: {}  # 8fa1
+  add:  # 8fa1
+    tags: [splitting_hairs]  # 8fa1

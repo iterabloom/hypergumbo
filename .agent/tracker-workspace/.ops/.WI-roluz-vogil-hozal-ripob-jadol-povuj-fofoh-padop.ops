@@ -26,3 +26,12 @@
   clock: 2  # b086
   nonce: b086  # b086
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/iobcat4/). VERDICT: CURRENT. Reviewed 2026-11-01 on dev 100b6fbb6e. test_inv_nular_false_sources.py is unchanged since 4d0933b10c (2026-09-14). It still has two \"# F6\" headers (:671 direction sweep, :1096 adjacency) and F7 at :822 (haskell response constructors). There is no module-level family register and no header-vs-register test. INV-nular is satisfied, and that does not affect this documentation ask. MECHANISM: one closed set (swept families) is restated by hand in three places with no single register, so the copies drift. SHARES MECHANISM WITH: WI-pipoj."  # b086
+- op: update  # 2b26
+  at: '2027-01-02T01:41:56Z'  # 2b26
+  by: agent  # 2b26
+  actor: jgstern_agent  # 2b26
+  clock: 3  # 2b26
+  nonce: 2b26  # 2b26
+  set: {}  # 2b26
+  add:  # 2b26
+    tags: [splitting_hairs]  # 2b26

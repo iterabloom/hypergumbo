@@ -18,3 +18,12 @@
     pr_ref:  # b5fa
     description: "IOApp, IOApp.Simple, ZIOApp x2 and the three SwiftUI App / app-delegate rows produce main_function on a class or object symbol. Repro: fixtures/rows/scala, object Server extends IOApp -> main_function on kind object. Either the entry targets the type's run/main method where one is declared, or the axiom states the exception.\n\nEvidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr7/fasij/RESULTS.md. Found while building the entry-kind PR (2026-11-21)."  # b5fa
     fields: {}  # b5fa
+- op: update  # 8e15
+  at: '2027-01-02T01:41:55Z'  # 8e15
+  by: agent  # 8e15
+  actor: jgstern_agent  # 8e15
+  clock: 2  # 8e15
+  nonce: '8e15'  # 8e15
+  set: {}  # 8e15
+  add:  # 8e15
+    tags: [splitting_hairs]  # 8e15

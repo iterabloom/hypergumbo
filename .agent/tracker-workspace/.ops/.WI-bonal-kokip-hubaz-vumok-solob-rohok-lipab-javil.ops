@@ -27,3 +27,12 @@
   clock: 2  # 3ffb
   nonce: 3ffb  # 3ffb
   message: "2026-12-08 docstring audit (dev 8632743a1), r05/v01: re-reproduced (a static field in `extension on String {...}` and in `extension type E(int v) {...}` emits no symbol; the same field in an enum is emitted). Also: the `# pragma: no cover` reasons at dart.py ~848, ~850 and ~1198 are reachable by this input, so their stated reasons are false; whoever fixes this item should correct them."  # 3ffb
+- op: update  # b3fe
+  at: '2027-01-02T01:41:37Z'  # b3fe
+  by: agent  # b3fe
+  actor: jgstern_agent  # b3fe
+  clock: 3  # b3fe
+  nonce: b3fe  # b3fe
+  set: {}  # b3fe
+  add:  # b3fe
+    tags: [splitting_hairs]  # b3fe

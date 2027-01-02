@@ -55,3 +55,12 @@
   clock: 6  # 7019
   nonce: '7019'  # 7019
   message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: asm: a NASM local label belongs to the function above it; cglobal makes no symbol, so a twice-defined local label is unbound and callers are the nearest local label. Run at dev 4e6dfd869 by a blind verifier: hypergumbo run on 4 fixtures under nuhor/: cg (v21 cglobal fixture a.asm/c.asm), b1 (dolut b.asm: g1: call .loop1 / .loop1: / h1: call .loop1; call g1.loop1), x2 (d.asm defines .loop1 under p1 and p2; e.asm q1: call .loop1 / .loop1:), at (r1: call ..@shared1 / ..@shared1: / r2: call ..@shared1); bx (b.asm + d.asm together) Observed: cg: foo -> a.asm:4 .main_part2, bar -> a.asm:8 .main_part2, foo_sse2 -> c.asm:4 .loop1, foo_avx2_fma3 -> c.asm:9 and c.asm:4 (full name). b1: 'h1 -> asm:b.asm:3-3:.loop1 call_lines [6, 7]' (line 6 'call .loop1' in h1 binds g1's .loop1). x2: 'q1 -> asm:e.asm:3-3:.loop1' (bound). at: 'r1 -> asm:external:0-0:..:external_symbol callee_name ..'. bx: g1 -> b.asm:3 .loop1 (bound); h1 -> asm:external:0-0:.loop1 (line 6) and h1 -> b.asm:3 .loop1 (g1.lo... Parts: NO LONGER HOLDS: cglobal makes a function symbol that is the caller and owns its local labels; a twice-defined .main_part2 is bound per function; full-name call g1.loop1 / foo_sse2.loop1 resolves; a file defining .loop1 twice no longer blocks e.asm's own single .loop1. STILL HOLDS: a .x call in a function owning no .x (h1: call .loop1) binds another function's .x (g1's); ..@ labels are still read as a call to external '..'. Verifier's note: The h1->g1 misbind holds only when no other file in the run defines .loop1 twice (with d.asm present h1's 'call .loop1' goes unresolved, which is correct, while g1 still binds its own .loop1), as the 2026-11-30 residual says. GAS numeric labels, ARM/AArch64 not checked. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b2/ (this item's row and work files)."  # 7019
+- op: update  # d265
+  at: '2027-01-02T01:39:37Z'  # d265
+  by: agent  # d265
+  actor: jgstern_agent  # d265
+  clock: 7  # d265
+  nonce: d265  # d265
+  set: {}  # d265
+  add:  # d265
+    tags: [done_ish]  # d265

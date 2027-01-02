@@ -1,0 +1,36 @@
+- op: create  # 3fd0
+  at: '2027-01-02T02:25:42Z'  # 3fd0
+  by: agent  # 3fd0
+  actor: jgstern_agent  # 3fd0
+  clock: 1  # 3fd0
+  nonce: 3fd0  # 3fd0
+  data:  # 3fd0
+    kind: work_item  # 3fd0
+    title: "A C# type backend on scip-dotnet, behind consent (only if its trial is favourable)"  # 3fd0
+    status: todo_hard  # 3fd0
+    priority: 3  # 3fd0
+    parent:  # 3fd0
+    tags:  # 3fd0
+    - backends  # 3fd0
+    - scip  # 3fd0
+    - csharp  # 3fd0
+    isbefore: []  # 3fd0
+    duplicate_of: []  # 3fd0
+    not_duplicate_of: []  # 3fd0
+    pr_ref:  # 3fd0
+    description: "GATE. After WI-salim-vifas-tohot-damub-rotam-dakof-gadiv-rason (the shared backend code), and only if the scip-dotnet trial recorded there is favourable. If it is not, close this as wont_do with the numbers.\n\nCONDITION. C# has no type backend: on the small application of the 2026-12-30 development notes, 6 C# calls had an unknown destination with and without the installed extras.\n\nWHAT TO BUILD. A backend package for C# on scip-dotnet, made from the shared runner and a description, with its own translation: overloads, extension methods, generics, partial types, calls across projects, and library members named with their module.\n\nRUNNING CODE. It needs consent, never on by default and never silently off (ADR-0045 rulings 5 and 9): scip-dotnet v0.2.16 starts `dotnet restore` and loads the project through MSBuild, which can run build steps the project or its packages define; skipping the restore leaves the MSBuild load (read in its source 2027-01-01, not run). Decide which files revoke a grant when they change, as build.rs does for Rust: project files, Directory.Build.props and .targets, and the NuGet configuration are the candidates. `dotnet restore` may also download packages; decide whether it is allowed to.\n\nNEEDS. .NET 8 (its README). Visual Basic is indexed by the same tool and is not part of this item. It indexes one target framework of a project that has several.\n\nNOT PART OF THIS ITEM. Which implementation a dependency-injection registration selects is the linker's work (WI-lumip-girom-polib-labum-limom-ripon-zopog-gugud). C# MQTT clients are not read by the MQTT linker.\n\nCLOSE WHEN: a recorded index of a C# sample gives the expected nodes and edges, with a plausible wrong target in the sample that is not linked; on one real project the calls with an unknown destination are measured with the backend off and on, and a sample of the changed calls is read in the source; without consent nothing is started; a missing .NET or a project that does not load is reported and leaves the built-in analysis whole; and the C# items a backend was expected to fix (~/hypergumbo_lab_notebook/open-items-jan1-backend-languages.txt: 7 likely, 6 partly) are each re-run, with the result noted on them."  # 3fd0
+    fields: {}  # 3fd0
+- op: discuss  # 2c02
+  at: '2027-01-02T02:26:50Z'  # 2c02
+  by: agent  # 2c02
+  actor: jgstern_agent  # 2c02
+  clock: 2  # 2c02
+  nonce: 2c02  # 2c02
+  message: "TRIAL REPOSITORIES already on the development machine, looked through 2027-01-01 (read, not built):\n- microservices-demo, src/cartservice (net10.0): the closest to the demo's server. An ICartStore interface with three implementations, chosen in Startup.cs by AddSingleton, used by two gRPC services. Its message classes are generated at build time from Cart.proto.\n- Polly (803 C# files, 21 projects; its global.json asks for SDK 11.0.100): extension methods, generics, calls across projects, several target frameworks.\n- Dapper (163 files) and serilog (217): smaller libraries, for a second opinion.\nMISSING: a larger ASP.NET application with controllers and Entity Framework, and any C# MQTT client (none found)."  # 2c02
+- op: discuss  # 1391
+  at: '2027-01-02T02:31:23Z'  # 1391
+  by: agent  # 1391
+  actor: jgstern_agent  # 1391
+  clock: 3  # 1391
+  nonce: '1391'  # 1391
+  message: "THE GAPS ARE FILLED (2027-01-01; downloaded and read, not built), in ~/type_backend_trial_repos:\n- IoTSharp at 2eaae26 (1,394 stars, Apache-2.0, 875 C# files, 37 projects, mostly net10.0): 32 API controllers, Entity Framework, startup registrations, and MQTT through MQTTnet, both as broker and as client (SubscribeAsync and received-message handlers). Two submodules, IoTSharp.Data.JsonDB and Client, are not fetched; a build may need the first.\nPassed over: eShopOnWeb has no API controllers; two small MQTT applications have no stars.\nWHERE THE TRIAL RUNS: rootless Docker on the development machine, started for the trial and stopped afterwards (owner, 2027-01-01). Started and stopped once to check. Downloads still need the owner's approval in ALLOWED_WEBSITES.md: the .NET SDK image and the NuGet package host."  # 1391

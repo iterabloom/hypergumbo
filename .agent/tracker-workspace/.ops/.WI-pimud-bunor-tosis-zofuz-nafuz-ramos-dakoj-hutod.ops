@@ -24,3 +24,12 @@
   clock: 2  # 0e7f
   nonce: 0e7f  # 0e7f
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/misc1/). VERDICT: CURRENT. Reviewed 2026-11-01 on dev 100b6fbb6e. No retained-text gate exists in .githooks, scripts or tests, and 67 docs/adr commits have landed since 2026-10-01 without one. The candidate phrase list over docs/adr today hits only 3aaa:4 (Status: line, 'retained for historical context') and 0012:34 ('previously described', a spec narrative), both allowlist/false-positive cases. WI-fubom is done (#1377). The decision is still open. MECHANISM: excise-don't-banner rule is prose-only (docs/adr/README.md, AGENTS.md) with no mechanical check."  # 0e7f
+- op: update  # 78b9
+  at: '2027-01-02T01:40:58Z'  # 78b9
+  by: agent  # 78b9
+  actor: jgstern_agent  # 78b9
+  clock: 3  # 78b9
+  nonce: 78b9  # 78b9
+  set: {}  # 78b9
+  add:  # 78b9
+    tags: [splitting_hairs]  # 78b9

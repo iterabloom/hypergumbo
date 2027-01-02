@@ -21,3 +21,12 @@
     pr_ref:  # 0969
     description: "Construct: a Solidity member call that the resolver leaves unresolved, written as the right operand of a binary expression: `return 1 + z.g();` (z an int, g attached by `using Fx for *` and `using Ux for *`, neither fitting int). Repro: a contract with libraries Fx.g(fixed128x18) and Ux.g(uint256), `int z;`, and `function h() public view returns (uint256) { return 1 + z.g(); }`; `python -m hypergumbo_core run <dir> --out m.json` on tip 576d876dd: edge `C.h -> solidity:external:0-0:1 + z.g:external_symbol`, meta callee_name `1 + z.g`; the same call as `uint r = z.g();` gives `z.g`. Also on the v21 fixture `small/fixtures/WI-zagon_part5-one-alias-vocabulary`: stub `v.g() + w.g() + z.g`; same on the merge base. Expected: callee name `z.g` (or `g` with the receiver in meta). Seen: fixtures only. The stub's name is its node id and, for an external stand-in, a stable-id input: if so, a stable-id bump, owner-ruled. Not checked: other binary and ternary shapes, other languages sharing the callee-text reader."  # 0969
     fields: {}  # 0969
+- op: update  # cf3e
+  at: '2027-01-02T01:41:51Z'  # cf3e
+  by: agent  # cf3e
+  actor: jgstern_agent  # cf3e
+  clock: 2  # cf3e
+  nonce: cf3e  # cf3e
+  set: {}  # cf3e
+  add:  # cf3e
+    tags: [splitting_hairs]  # cf3e

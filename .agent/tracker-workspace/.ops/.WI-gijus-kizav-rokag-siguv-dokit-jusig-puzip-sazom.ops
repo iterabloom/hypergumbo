@@ -26,3 +26,12 @@
   clock: 2  # b5af
   nonce: b5af  # b5af
   message: "2026-12-15 docstring audit (r02, v11) re-reproduced on dev e71bcc2fd: self.Nested() gives calls/ast_call call_construct=method; Outer.Nested() gives instantiates/ast_new (py.py case 2a ~12092-12094 never sets is_instantiation)."  # b5af
+- op: update  # e062
+  at: '2027-01-02T01:40:17Z'  # e062
+  by: agent  # e062
+  actor: jgstern_agent  # e062
+  clock: 3  # e062
+  nonce: e062  # e062
+  set: {}  # e062
+  add:  # e062
+    tags: [splitting_hairs]  # e062

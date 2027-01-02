@@ -1,0 +1,57 @@
+- op: create  # 5e1c
+  at: '2027-01-02T02:25:51Z'  # 5e1c
+  by: agent  # 5e1c
+  actor: jgstern_agent  # 5e1c
+  clock: 1  # 5e1c
+  nonce: 5e1c  # 5e1c
+  data:  # 5e1c
+    kind: work_item  # 5e1c
+    title: "A C and C++ type backend on scip-clang, which starts no program of the repository (only if its trial is favourable)"  # 5e1c
+    status: todo_hard  # 5e1c
+    priority: 3  # 5e1c
+    parent:  # 5e1c
+    tags:  # 5e1c
+    - backends  # 5e1c
+    - scip  # 5e1c
+    - cpp  # 5e1c
+    isbefore: []  # 5e1c
+    duplicate_of: []  # 5e1c
+    not_duplicate_of: []  # 5e1c
+    pr_ref:  # 5e1c
+    description: "GATE. After WI-salim-vifas-tohot-damub-rotam-dakof-gadiv-rason (the shared backend code), and only if the scip-clang trial recorded there is favourable. If it is not, close this as wont_do with the numbers.\n\nCONDITION. C and C++ have no type backend: on the small application of the 2026-12-30 development notes, 2 C++ calls had an unknown destination with and without the installed extras.\n\nWHAT TO BUILD. A backend package for C and C++ on scip-clang, made from the shared runner and a description, with its own translation: a declaration in a header and its definition, overloads, templates, macros, conditional compilation, and calls between C and C++.\n\nRUNNING CODE. scip-clang v0.4.3 parses the code and builds nothing, but it starts the compiler each command of `compile_commands.json` names, to ask where its files are (read in its source 2027-01-01, not run). Rules:\n1. hypergumbo never generates `compile_commands.json`: CMake runs the project's scripts and recording a Make build runs the build. It uses the file the user has, and otherwise says how to make one.\n2. A compiler, or a wrapper, that resolves inside the repository is refused, by the same rule as an indexer found there (hypergumbo_core.tool_path).\n3. It needs consent until tests show that rules 1 and 2 leave nothing of the repository that runs. NOT CHECKED: whether scip-clang loads a compiler plugin named in a compile command (`-fplugin`, `-Xclang -load`).\n\nNEEDS. A JSON compilation database. Binaries exist for x86_64 Linux and arm64 macOS only; precompiled headers are not supported (its README). Firmware built with an unusual compiler is the risk to test first.\n\nONE BUILD, ONE GRAPH. An index describes one build configuration. Two builds of one firmware must not be mixed: a driver compiled only for revision A is never shown as an active target for revision B. Say in the run's record which compile file was used. WI-himud-pofar-hivus-jafos-hanus-mifot-tavos-potor holds calls that mean another declaration per build.\n\nNOT PART OF THIS ITEM. Following function pointers, callback registrations and interrupt handlers, which may need analysis of their own even with an index (WI-tirij-hutot-zimuk-gosor-nosih-botun-vunag-zutad is related). CUDA, which the tool also indexes.\n\nCLOSE WHEN: a recorded index of a C and C++ sample gives the expected nodes and edges, with a plausible wrong target in the sample that is not linked; two builds of one sample each give only their own driver; on one real firmware project the calls with an unknown destination are measured with the backend off and on, and a sample of the changed calls is read in the source; tests show rules 1 to 3; a missing compile file is reported and leaves the built-in analysis whole; and the C and C++ items a backend was expected to fix (~/hypergumbo_lab_notebook/open-items-jan1-backend-languages.txt: 8 likely, 9 partly) are each re-run, with the result noted on them."  # 5e1c
+    fields: {}  # 5e1c
+- op: discuss  # a970
+  at: '2027-01-02T02:26:50Z'  # a970
+  by: agent  # a970
+  actor: jgstern_agent  # a970
+  clock: 2  # a970
+  nonce: a970  # a970
+  message: "TRIAL REPOSITORIES already on the development machine, looked through 2027-01-01 (read, not built; none holds a compile_commands.json):\n- opensbi (qemu-opensbi, 189 C files): the best first firmware trial. Drivers registered through tables of function pointers, an interrupt handler stored in a pointer, several hardware platforms.\n- U-Boot (qemu-u-boot, 6,593 C files, 1,477 board configurations): one source tree built for different hardware revisions; it ships scripts/gen_compile_commands.py.\n- libzmq (454 C++ files) for C++ classes, and zstd (C) for conditional compilation.\nMISSING: small device firmware in the Arduino or ESP32 style, and an MQTT client in C or C++ (fluent-bit's in_mqtt is the receiving side)."  # a970
+- op: discuss  # 383e
+  at: '2027-01-02T02:31:23Z'  # 383e
+  by: agent  # 383e
+  actor: jgstern_agent  # 383e
+  clock: 3  # 383e
+  nonce: 383e  # 383e
+  message: "THE GAPS ARE FILLED (2027-01-01; downloaded and read, not built), in ~/type_backend_trial_repos:\n- esp32-fan-controller at b856272 (451 stars, no licence file, so read it but copy nothing from it into a test sample; 11 C++ files): an MQTT client (PubSubClient) with a message callback and four or more subscriptions, a fan-speed interrupt handler, and eight presets in src/config.h that build different hardware and control modes.\n- OpenMQTTGateway at 91aed79 (4,148 stars, GPL-3.0, 55 C++ files): a larger one, 88 board builds in one tree, MQTT publish and subscribe with callbacks.\nWHERE THE TRIAL RUNS: rootless Docker on the development machine, started for the trial and stopped afterwards (owner, 2027-01-01). Downloads still need the owner's approval in ALLOWED_WEBSITES.md: the scip-clang release file, and for these two the PlatformIO hosts. opensbi, libzmq and zstd need only the first."  # 383e
+- op: discuss  # 9c50
+  at: '2027-01-02T02:34:54Z'  # 9c50
+  by: agent  # 9c50
+  actor: jgstern_agent  # 9c50
+  clock: 4  # 9c50
+  nonce: 9c50  # 9c50
+  message: "DOWNLOADS APPROVED (owner, 2027-01-01): the scip-clang release file and PlatformIO's package registry, and for C# the .NET SDK image and api.nuget.org. The change to ALLOWED_WEBSITES.md is on jgstern-agent/docs/allow-trial-downloads, not merged yet. PlatformIO Core is pinned to 6.2.0: its development version has moved to another domain. esp32-fan-controller needs only that registry. OpenMQTTGateway's configuration also names GitHub release files of other projects (its ESP32 platform and Arduino libraries), which are not approved, so it is tried only if the smaller one is not enough."  # 9c50
+- op: discuss  # d27a
+  at: '2027-01-02T02:36:54Z'  # d27a
+  by: agent  # d27a
+  actor: jgstern_agent  # d27a
+  clock: 5  # d27a
+  nonce: d27a  # d27a
+  message: "OpenMQTTGateway's downloads are approved too (owner, 2027-01-01). The branch names five GitHub release routes for it; its one ESP32-solo board, which uses another ESP32 platform, is left out. Its Arduino libraries are cloned from github.com at the version its settings name."  # d27a
+- op: discuss  # f107
+  at: '2027-01-02T02:47:18Z'  # f107
+  by: agent  # f107
+  actor: jgstern_agent  # f107
+  clock: 6  # f107
+  nonce: f107  # f107
+  message: "Correction to the note above: four GitHub release routes for OpenMQTTGateway, not five. Its settings take the ESP32 libraries from a fork, theengs/esp32-arduino-lib-builder; that route is left out on the owner's review, and the trial uses Espressif's own build, which the platform names by default. Not tried yet whether every board configures with it."  # f107

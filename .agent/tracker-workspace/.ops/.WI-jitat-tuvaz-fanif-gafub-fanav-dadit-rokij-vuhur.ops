@@ -20,3 +20,12 @@
     pr_ref:  # 83c7
     description: "gnuplot.py's `_FUNC_RE = ^(\\w+)\\s*\\(...\\)\\s*=` and qml.py's `_FUNCTION_RE = ^\\s+function\\s+(\\w+)\\s*\\(` match only at a line start (re.MULTILINE). Repro on the v21 branch tip 576d876dd, analyzers called directly: gnuplot `f(x) = x; f(x) = x+1; g(x) = 1` emits only the first f (the second f AND g are dropped; on three lines all three are emitted); QML `Item {` / `function f() { } function g() { }` / `}` emits only f, and `Item { function f() { } }` on one line emits no function at all. Expected: one symbol per declaration, with the same-line twin rule (@<column>) for a repeated name. Seen on fixtures only; no gnuplot or QML corpus tree measured. Adds nodes, moves no existing id: no bump. Not checked: the other regex-based analyzers (properties, ini, make were probed with one declaration per line only); QML also emits no calls edge (`g` calling `f` gives none), which WI-dugap's no-calls list names."  # 83c7
     fields: {}  # 83c7
+- op: update  # eed9
+  at: '2027-01-02T01:41:44Z'  # eed9
+  by: agent  # eed9
+  actor: jgstern_agent  # eed9
+  clock: 2  # eed9
+  nonce: eed9  # eed9
+  set: {}  # eed9
+  add:  # eed9
+    tags: [splitting_hairs]  # eed9

@@ -1,0 +1,38 @@
+- op: create  # f3e2
+  at: '2027-01-02T02:06:21Z'  # f3e2
+  by: agent  # f3e2
+  actor: jgstern_agent  # f3e2
+  clock: 1  # f3e2
+  nonce: f3e2  # f3e2
+  data:  # f3e2
+    kind: work_item  # f3e2
+    title: "--scip-index: a trial mode that reads an index made by a tool none of the five backends reads (scip-dotnet, scip-clang, Scala)"  # f3e2
+    status: todo_hard  # f3e2
+    priority: 2  # f3e2
+    parent:  # f3e2
+    tags:  # f3e2
+    - backends  # f3e2
+    - scip  # f3e2
+    isbefore: []  # f3e2
+    duplicate_of: []  # f3e2
+    not_duplicate_of: []  # f3e2
+    pr_ref:  # f3e2
+    description: "CONDITION. `--scip-index` refuses an index made by any tool but the five shipped backends' (exit 2, \"was made by ..., which hypergumbo does not read\"), so a new indexer (scip-dotnet, scip-clang) cannot be tried on a real project without first writing a backend package for it. The same holds for Scala through scip-java: the index is accepted, but the Java backend covers Java and Kotlin only.\n\nQUEUED by the owner on 2027-01-01 (\"yes\"), after the merges queued that evening. It builds on the branch that adds `--scip-index` (`supplied_index.py`), which must be on dev first. Source: the 2026-12-30 notes on development priorities, section 8: accept ready-made indexes, then try each indexer as a small experiment before packaging a backend.\n\nWHAT TO BUILD\n1. An explicit opt-in (flag name to be decided) under which an index from a tool no backend reads goes through the shared translator alone (`hypergumbo_core.scip`). Without it, the refusal stays and its message names the opt-in.\n2. The run says plainly that the import is experimental: on stderr, and in the run's record with the tool's name and version. Its nodes and edges can be told apart from a shipped backend's.\n3. The existing protections hold unchanged: paths start at DIR, a file that leaves the repository or has changed is left out and counted, several indexes join with the first one winning, nothing is launched.\n4. Scala documents of a scip-java index can go the same way.\n\nWHAT IT CANNOT CLAIM. The shared translator alone is not a backend. Measured 2027-01-01 on recorded sample indexes, distinct edges of the backend's own translation / also found by the shared code alone / found only by the shared code: Java (Maven sample) 49 / 45 / 1; Go (sample_module) 45 / 27 / 6; Python 17 / 9 / 8; TypeScript (sample_project) 21 / 3 / 8. The samples are small. Two known faults of the shared path: on the TypeScript sample it gave 68 records for 41 distinct nodes, and an index described twice lost edges because its names became ambiguous (the `--scip-index` branch joins indexes before translation, which avoids the second).\n\nNOT PART OF THIS ITEM: running the trials on scip-dotnet and Scala (WI-bitom-vurun-tazig-minug-hipid-sujum-gasar-hunaj holds the Scala measurement), checking the source revision or build settings (the format has no revision field), and moving the five backends onto shared code.\n\nCLOSE WHEN: with the opt-in, an index whose tool no backend reads is imported, and a test on a recorded index relabelled as an unknown tool shows nodes and edges in the survey, the experimental notice on stderr and in the run's record, no duplicate nodes, and the same graph when the index is given twice; without the opt-in the same file still exits 2; and a Scala document of a scip-java index yields nodes under the opt-in."  # f3e2
+    fields: {}  # f3e2
+- op: update  # cb71
+  at: '2027-01-02T02:10:39Z'  # cb71
+  by: agent  # cb71
+  actor: jgstern_agent  # cb71
+  clock: 2  # cb71
+  nonce: cb71  # cb71
+  set: {}  # cb71
+  add:  # cb71
+    isbefore: [WI-salim-vifas-tohot-damub-rotam-dakof-gadiv-rason]  # cb71
+- op: update  # d74a
+  at: '2027-01-02T02:25:31Z'  # d74a
+  by: agent  # d74a
+  actor: jgstern_agent  # d74a
+  clock: 3  # d74a
+  nonce: d74a  # d74a
+  set:  # d74a
+    description: "CONDITION. `--scip-index` refuses an index made by any tool but the five shipped backends' (exit 2, \"was made by ..., which hypergumbo does not read\"), so a new indexer (scip-dotnet, scip-clang) cannot be tried on a real project without first writing a backend package for it. The same holds for Scala through scip-java: the index is accepted, but the Java backend covers Java and Kotlin only.\n\nQUEUED by the owner on 2027-01-01 (\"yes\"), after the merges queued that evening. It builds on the branch that adds `--scip-index` (`supplied_index.py`), which must be on dev first. Source: the 2026-12-30 notes on development priorities, section 8: accept ready-made indexes, then try each indexer as a small experiment before packaging a backend.\n\nWHAT TO BUILD\n1. An explicit opt-in (flag name to be decided) under which an index from a tool no backend reads goes through the shared translator alone (`hypergumbo_core.scip`). Without it, the refusal stays and its message names the opt-in.\n2. The run says plainly that the import is experimental: on stderr, and in the run's record with the tool's name and version. Its nodes and edges can be told apart from a shipped backend's.\n3. The existing protections hold unchanged: paths start at DIR, a file that leaves the repository or has changed is left out and counted, several indexes join with the first one winning, nothing is launched.\n4. Scala documents of a scip-java index can go the same way.\n\nWHAT IT CANNOT CLAIM. The shared translator alone is not a backend. Measured 2027-01-01 on recorded sample indexes, distinct edges of the backend's own translation / also found by the shared code alone / found only by the shared code: Java (Maven sample) 49 / 45 / 1; Go (sample_module) 45 / 27 / 6; Python 17 / 9 / 8; TypeScript (sample_project) 21 / 3 / 8. The samples are small. Two known faults of the shared path: on the TypeScript sample it gave 68 records for 41 distinct nodes, and an index described twice lost edges because its names became ambiguous (the `--scip-index` branch joins indexes before translation, which avoids the second).\n\nNOT PART OF THIS ITEM: running the trials (scip-dotnet and scip-clang, whose results go to WI-salim-vifas-tohot-damub-rotam-dakof-gadiv-rason; Scala, an optional extra, to WI-bitom-vurun-tazig-minug-hipid-sujum-gasar-hunaj), checking the source revision or build settings (the format has no revision field), and moving the five backends onto shared code.\n\nCLOSE WHEN: with the opt-in, an index whose tool no backend reads is imported, and a test on a recorded index relabelled as an unknown tool shows nodes and edges in the survey, the experimental notice on stderr and in the run's record, no duplicate nodes, and the same graph when the index is given twice; without the opt-in the same file still exits 2; and a Scala document of a scip-java index yields nodes under the opt-in."  # d74a

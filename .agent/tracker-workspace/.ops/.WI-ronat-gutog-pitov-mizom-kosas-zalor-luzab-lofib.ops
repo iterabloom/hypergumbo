@@ -20,3 +20,12 @@
     pr_ref:  # 6865
     description: "Since PR #2473 (the v21 pull request) (commit e68057e56) a spaced class path `class Lone :: Path` is named `Lone::Path`, but tree-sitter-ruby reads `:: Path < Base` as an expression in the class body, so the superclass is not recorded. Repro (closure/jvm/fx/rbsup/c.rb, `analyze_ruby` on 576d876dd): `class Lone :: Path < Base; def m; end; end` gives `Lone::Path` with `meta['base_classes']` None; `class Two::Path < Base` gives `['Base']`. Expected: `['Base']` for both, read from the same line's bytes as the name tail is. No corpus file with this spelling was found by the builder (whisper's Ruby: 0); not counted elsewhere. Adding the superclass adds an extends edge and changes no stable-id hash input (not checked whether Ruby hashes base classes)."  # 6865
     fields: {}  # 6865
+- op: update  # 418c
+  at: '2027-01-02T01:41:56Z'  # 418c
+  by: agent  # 418c
+  actor: jgstern_agent  # 418c
+  clock: 2  # 418c
+  nonce: 418c  # 418c
+  set: {}  # 418c
+  add:  # 418c
+    tags: [splitting_hairs]  # 418c

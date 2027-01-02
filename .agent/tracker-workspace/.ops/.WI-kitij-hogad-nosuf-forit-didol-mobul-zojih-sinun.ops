@@ -25,3 +25,12 @@
   clock: 2  # c957
   nonce: c957  # c957
   message: "P2 REVIEW 2026-11-01 (dev 24d0b860ee; owner-requested re-check of the 51 open P2 violated/todo_hard/todo_soft items; fixtures and outputs under ~/hypergumbo_lab_notebook/p2_review_11012026/C2/). VERDICT: CURRENT; no checker exists (scripts/ has only citation_gate_tests.py, which selects tests for INV-fogul's line pins, not ADR prose). AST resolve of all 192 distinct `path.py::Symbol` citations in docs/adr/*.md today: 190 resolve, 2 broken - ADR-0032 cites analyze/base.py::sanitize_id_name_segment (the symbol now lives in ir.py:1651) and ADR-0006 cites swift.py::_inherited_field_type (no such name anywhere under packages/*/src). The description's 274 was the count at conversion; 192 distinct today. ROOT-CAUSE GROUP: hand-maintained cross-references with no mechanical check (name-keyed twin of INV-fogul). Status unchanged."  # c957
+- op: update  # 1e55
+  at: '2027-01-02T01:41:34Z'  # 1e55
+  by: agent  # 1e55
+  actor: jgstern_agent  # 1e55
+  clock: 3  # 1e55
+  nonce: '1e55'  # 1e55
+  set: {}  # 1e55
+  add:  # 1e55
+    tags: [splitting_hairs]  # 1e55

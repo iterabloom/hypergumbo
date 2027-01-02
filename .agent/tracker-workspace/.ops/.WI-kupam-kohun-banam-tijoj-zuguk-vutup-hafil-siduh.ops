@@ -26,3 +26,12 @@
   clock: 2  # aa13
   nonce: aa13  # aa13
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/iobcat4/). VERDICT: CURRENT. Reviewed 2026-11-01 on dev 100b6fbb6e. go.py:3179 _go_last_binding has no branch reasoning, unchanged since c225ab0c18. Fixture `out := logWriter(); if len(args)>0 { f,_ := os.OpenFile(...); out = f }; fmt.Fprintf(out,...)` stamps io_target_kind=host_path on Fprintf, which io-boundaries reports as fs_write. The straight-line positive control also gives host_path, which is correct. c.py:1553 _c_binding_rhs has the same no-branch contract, so the analogue still applies. MECHANISM: last-binding resolver picks by textual line order with no block-dominance check, so a binding in a branch that does not contain the use wins. SHARES MECHANISM WITH: WI-nazub."  # aa13
+- op: update  # 71fe
+  at: '2027-01-02T01:40:34Z'  # 71fe
+  by: agent  # 71fe
+  actor: jgstern_agent  # 71fe
+  clock: 3  # 71fe
+  nonce: 71fe  # 71fe
+  set: {}  # 71fe
+  add:  # 71fe
+    tags: [splitting_hairs]  # 71fe

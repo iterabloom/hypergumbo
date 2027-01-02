@@ -28,3 +28,12 @@
   clock: 2  # a00a
   nonce: a00a  # a00a
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/tool3/). VERDICT: CURRENT. Reviewed 2026-11-01 at 100b6fbb6e: check_field_key('created'/'updated'/'id'/'discussion') still raises '...Use --created/--updated/--id/--discussion instead.' Walking _build_parser() with nested subparsers, none of those four flags exists. flag_for (field_keys.py:111-116) has no computed-attribute branch, and test_field_keys.py:178 still exempts the names. ('kind' is fine: --kind exists on add and list.) MECHANISM: flag name derived mechanically from attribute name with no branch for tracker-computed attributes; drift test exempts them."  # a00a
+- op: update  # 4cf7
+  at: '2027-01-02T01:39:49Z'  # 4cf7
+  by: agent  # 4cf7
+  actor: jgstern_agent  # 4cf7
+  clock: 3  # 4cf7
+  nonce: 4cf7  # 4cf7
+  set: {}  # 4cf7
+  add:  # 4cf7
+    tags: [splitting_hairs]  # 4cf7

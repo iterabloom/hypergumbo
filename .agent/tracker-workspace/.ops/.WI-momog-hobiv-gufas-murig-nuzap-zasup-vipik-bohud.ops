@@ -18,3 +18,12 @@
     pr_ref:  # 2e3d
     description: "jank/space.py::replay is in the `split` band of the project's own readability panel: cognitive 44 (threshold 15), mccabe 28 (threshold 10), as scored when PR #2571 was built.\nREPRO: `scripts/score-readability packages/hypergumbo-core/src/hypergumbo_core/jank/space.py`; read the row for `replay`.\nWHAT TO DO: split it into steps a reader can hold one at a time (per-commit key assignment, size update, lineage detection), with no change of behavior: test_jank_space.py and the size check on this repository (sizes at HEAD equal every tracked text file's line count: 7,360 files, 0 mismatches on 2026-12-05) stay green.\nCLOSE WHEN: no function in jank/space.py is in the `split` band at the default thresholds, and the tests and the size check above pass unchanged."  # 2e3d
     fields: {}  # 2e3d
+- op: update  # 2989
+  at: '2027-01-02T01:40:46Z'  # 2989
+  by: agent  # 2989
+  actor: jgstern_agent  # 2989
+  clock: 2  # 2989
+  nonce: '2989'  # 2989
+  set: {}  # 2989
+  add:  # 2989
+    tags: [splitting_hairs]  # 2989

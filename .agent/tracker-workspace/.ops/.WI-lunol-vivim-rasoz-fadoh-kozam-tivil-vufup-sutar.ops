@@ -21,3 +21,12 @@
     pr_ref:  # ddd3
     description: "REPRO (dev ca1a9387b; code review inputs): `(f()).m().go()` states no origin for `go`; `let y = f(); let x = y; x.m()` states none.\n\nMECHANISM: rust.py unwraps parentheses and `&` only around a `let` value (_rust_unwrapped_value); an inline receiver in parentheses is not unwrapped, and the origin code does not follow `let x = y` to y's binding. C# sees through inline parentheses (_transparent).\n\nEXTENT: Rust only. A bind is lost, never wrong. Not counted on the trees.\n\nCLOSE WHEN: both inputs state the producing call's origin and the chain binds."  # ddd3
     fields: {}  # ddd3
+- op: update  # 5721
+  at: '2027-01-02T01:40:40Z'  # 5721
+  by: agent  # 5721
+  actor: jgstern_agent  # 5721
+  clock: 2  # 5721
+  nonce: '5721'  # 5721
+  set: {}  # 5721
+  add:  # 5721
+    tags: [splitting_hairs]  # 5721

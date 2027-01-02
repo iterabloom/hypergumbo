@@ -35,3 +35,12 @@
   clock: 3  # d536
   nonce: d536  # d536
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/iobcat3/). VERDICT: CURRENT. 2026-11-01 review at 100b6fbb6e: VALID_BOUNDARY_RULINGS is still {call_site_undecidable, unruled} (io_boundary.py:762-768); EXPECTED_UNRULED holds only python:builtins.help; both help rows (python.yaml:897, :1100) are unruled and multi_boundary_reason returns 'unruled'. pydoc.getpager on Python 3.12.3 still matches the cited shape. No second unruled row exists in any catalogue, so the re-open trigger has not fired. MECHANISM: boundary_ruling vocabulary has no value for 'A always, B environment-conditioned'."  # d536
+- op: update  # a24e
+  at: '2027-01-02T01:40:30Z'  # a24e
+  by: agent  # a24e
+  actor: jgstern_agent  # a24e
+  clock: 4  # a24e
+  nonce: a24e  # a24e
+  set: {}  # a24e
+  add:  # a24e
+    tags: [splitting_hairs]  # a24e

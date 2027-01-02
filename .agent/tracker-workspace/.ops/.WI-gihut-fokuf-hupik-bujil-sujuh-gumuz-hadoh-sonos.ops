@@ -27,3 +27,12 @@
   clock: 2  # 0440
   nonce: '0440'  # 0440
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/taint2/). VERDICT: CURRENT. Review 2026-11-01 at dev 100b6fbb6e: ADR-0048 F8 (lines 95-97) still lists unit, allocation, seed, cohort, claim set, rubric and no estimator, while lines 61-69 record that the row-unit estimator choice remains; scripts/check-measurement-frame REQUIRED_KEYS has no estimator key and its docstring (lines 16-19) still says under equal allocation 'the estimator question does not arise'. No commits to either since 2026-10-01. Figures not re-derived (corpus artifacts). MECHANISM: measurement-frame gate requires a unit but no estimator for the non-canonical (row) unit. SHARES MECHANISM WITH: INV-duvup."  # 0440
+- op: update  # 8866
+  at: '2027-01-02T01:40:17Z'  # 8866
+  by: agent  # 8866
+  actor: jgstern_agent  # 8866
+  clock: 3  # 8866
+  nonce: '8866'  # 8866
+  set: {}  # 8866
+  add:  # 8866
+    tags: [splitting_hairs]  # 8866

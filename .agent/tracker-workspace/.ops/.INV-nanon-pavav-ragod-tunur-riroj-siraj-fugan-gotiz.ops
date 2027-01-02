@@ -129,3 +129,12 @@
   clock: 15  # a4b4
   nonce: a4b4  # a4b4
   message: "MERGED IN from INV-hosig-kital-fajir-valak-tobig-hatob-zibuf-tarif (owner-approved 2026-11-01, P3 review). Live at dev 100b6fbb6e: di_resolution.py:806 still declares activation=LinkerActivation(always=True); on a DI-free py/js fixture the pass runs (files_analyzed=1, 0 nodes, 0 edges, silence_reason=no_candidate_construct). INV-hosig's filed 2550 ms / files_analyzed=0 figures are stale (988 ms, 396 files at 2026-09-16). The short-circuit gate is the ADR-0055-refused design recorded here on 2026-10-25, so INV-hosig is tracked only as this umbrella's named instance."  # a4b4
+- op: update  # 9c71
+  at: '2027-01-02T01:39:30Z'  # 9c71
+  by: agent  # 9c71
+  actor: jgstern_agent  # 9c71
+  clock: 16  # 9c71
+  nonce: 9c71  # 9c71
+  set: {}  # 9c71
+  add:  # 9c71
+    tags: [done_ish]  # 9c71

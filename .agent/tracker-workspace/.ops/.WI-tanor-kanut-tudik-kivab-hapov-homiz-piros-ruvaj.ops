@@ -26,3 +26,12 @@
   clock: 2  # bc97
   nonce: bc97  # bc97
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/langs1/). VERDICT: CURRENT. Reviewed 2026-11-01 at dev 100b6fbb6e: Main.hs with readProcess (3 args), writeFile (2), putStrLn (1) gives 6 calls edges and 3 distinct ids (3/2/1 identical copies). The `# pragma: no cover - curried application` branch is still at haskell.py:1099. A spot probe of OCaml showed no duplication. Same shape as WI-tuzok (nix). MECHANISM: edge walker visits every nested apply node and each outer level re-derives the same innermost callee. SHARES MECHANISM WITH: WI-tuzok."  # bc97
+- op: update  # 9c96
+  at: '2027-01-02T01:41:18Z'  # 9c96
+  by: agent  # 9c96
+  actor: jgstern_agent  # 9c96
+  clock: 3  # 9c96
+  nonce: 9c96  # 9c96
+  set: {}  # 9c96
+  add:  # 9c96
+    tags: [splitting_hairs]  # 9c96

@@ -63,3 +63,12 @@
   clock: 7  # bd2c
   nonce: bd2c  # bd2c
   message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: handlebars and blade: hyphenated block names are cut, dynamic partials and Glimmer tags are not tracked, Blade control flow and @include emit nothing. Run at dev 4e6dfd869 by a blind verifier: hypergumbo run tadam/ --out tadam.json --include-docs (hbs/a.hbs with each-in, my.helper, dynamic partial, <Foo>, <Foo::Bar>; blade page with @if/@foreach/@include/@INCLUDE/<x-alert>/@slot/@push; twig a.twig with include('x.twig')); plus tadam_sc/{plain,push,slot,if} runs comparing the stable_id of one @yield('q') Observed: helper 'each-in', helper 'my.helper', partial \"(lookup . 'partialName')\"; imports a.hbs -> component Foo and Foo::Bar; includes page -> row.blade.php at line 11 only (none for @INCLUDE at line 12); imports page -> components/alert.blade.php; twig includes -> twig:x.twig:0-0:module (no <unknown>); stable_id of yield q: plain 4bc230dffae8d9c7, push 4bc230dffae8d9c7, slot 4bc230dffae8d9c7, if 87d357949bdfdef6 Parts: NO LONGER HOLD: hyphen/dot block names cut; dynamic partial named '(lookup'; Glimmer tags untracked; Blade @if/@foreach open no scope; <x-component> untracked; @include emits no edge; Twig include ends on <unknown>. STILL HOLD: Blade directive names matched case-sensitively (@INCLUDE('row') emits nothing); @slot and @push open no scope (same stable id as no wrapper). Verifier's note: Matches the item's 2026-11-30 discussion: the two remaining parts move ids and wait for the next stable-id bump. blade.py docstring line 107-109 states both behaviours. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b1/ (this item's row and work files)."  # bd2c
+- op: update  # a7dc
+  at: '2027-01-02T01:39:40Z'  # a7dc
+  by: agent  # a7dc
+  actor: jgstern_agent  # a7dc
+  clock: 8  # a7dc
+  nonce: a7dc  # a7dc
+  set: {}  # a7dc
+  add:  # a7dc
+    tags: [done_ish]  # a7dc

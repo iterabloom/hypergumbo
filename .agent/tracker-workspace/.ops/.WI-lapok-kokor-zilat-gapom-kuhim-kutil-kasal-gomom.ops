@@ -26,3 +26,12 @@
   clock: 2  # ffad
   nonce: ffad  # ffad
   message: "2026-12-08 docstring audit (dev 8632743a1), r12/v06: re-reproduced. `virtual bool operator==(const X&) const = 0;` and `virtual operator int() const = 0;` emit no symbol and leave the class modifiers []. A pure virtual DESTRUCTOR is a different mechanism (function_definition with pure_virtual_clause), filed separately by this audit."  # ffad
+- op: update  # 6e04
+  at: '2027-01-02T01:40:35Z'  # 6e04
+  by: agent  # 6e04
+  actor: jgstern_agent  # 6e04
+  clock: 3  # 6e04
+  nonce: '6e04'  # 6e04
+  set: {}  # 6e04
+  add:  # 6e04
+    tags: [splitting_hairs]  # 6e04

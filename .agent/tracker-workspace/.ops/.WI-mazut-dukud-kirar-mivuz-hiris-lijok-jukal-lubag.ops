@@ -20,3 +20,12 @@
     pr_ref:  # b0e7
     description: "48c71dd74 reads the this-qualifier only from the postfix position (`int d() const`). D also accepts the prefix form, `const int d()`, which qualifies `this` the same way. Repro (closure/dg/probes/d_resid/c/a.d): `struct S { int d() { return 0; } const int d() { return 0; } }`; `python -m hypergumbo_core run <dir>` gives S.d 561249560e643862 and S.d d8c91a312bc201df, the second an occurrence re-mint of the first (pre-split tie). Expected: two distinct pre-split ids, the const one equal to the postfix `int d() const` value. Seen on a fixture only; not counted on dub. Fixing it changes the hashed input of every prefix-qualified member function: a stable-id bump, owner-ruled. Not checked: `immutable`, `inout`, `shared` in prefix position; `const(int) d()` (a return-type qualifier, which must stay a type)."  # b0e7
     fields: {}  # b0e7
+- op: update  # 4c65
+  at: '2027-01-02T01:41:51Z'  # 4c65
+  by: agent  # 4c65
+  actor: jgstern_agent  # 4c65
+  clock: 2  # 4c65
+  nonce: 4c65  # 4c65
+  set: {}  # 4c65
+  add:  # 4c65
+    tags: [splitting_hairs]  # 4c65

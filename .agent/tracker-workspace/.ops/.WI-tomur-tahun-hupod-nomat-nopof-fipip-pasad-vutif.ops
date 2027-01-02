@@ -18,3 +18,12 @@
     pr_ref:  # d4b0
     description: "If java.py writes annotation names without the @, these rows never match. Check: analyse a Java method annotated @OpenApi in a javalin project and read meta.decorators on the node; then grep every framework YAML for decorator patterns that require a leading @ (as opposed to ^@?Name$) and test each against its analyzer's recorded form.\n\nEvidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr7/jilik/ (RESULTS.md, sweep/). Found while building WI-jilik (entry-kind PR, 2026-11-21)."  # d4b0
     fields: {}  # d4b0
+- op: update  # fc64
+  at: '2027-01-02T01:41:57Z'  # fc64
+  by: agent  # fc64
+  actor: jgstern_agent  # fc64
+  clock: 2  # fc64
+  nonce: fc64  # fc64
+  set: {}  # fc64
+  add:  # fc64
+    tags: [splitting_hairs]  # fc64

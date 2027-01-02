@@ -19,3 +19,12 @@
     pr_ref:  # bd43
     description: "STATEMENT: Owner.M() where Owner is a property or field of the enclosing type (or an ancestor) whose type has the same name binds through the member's type. OBSERVED: 3 right edges lost on Polly since type arity (the arity-0 name means no type); one more is right by coincidence. NEEDS: the stub carrying both qualifier and enclosing_class, and Site 3's field-type walk tried before the type lookup.\n\nEvidence and method: ~/hypergumbo_lab_notebook/pilot_11252026/DESIGN.md and final/ (maps mine_e948 at e948d2ae3 against before/ at dev 0d3c12ff4; hand samples seed 20261125). Found during the ADR-0064 pilot (rust, csharp, javascript/typescript); not built there because fewer than two of the three pilot languages need it, or because it is the analyzer's own."  # bd43
     fields: {}  # bd43
+- op: update  # bc1f
+  at: '2027-01-02T01:41:24Z'  # bc1f
+  by: agent  # bc1f
+  actor: jgstern_agent  # bc1f
+  clock: 2  # bc1f
+  nonce: bc1f  # bc1f
+  set: {}  # bc1f
+  add:  # bc1f
+    tags: [splitting_hairs]  # bc1f

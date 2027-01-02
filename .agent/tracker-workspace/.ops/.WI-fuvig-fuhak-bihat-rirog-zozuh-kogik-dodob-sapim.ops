@@ -21,3 +21,12 @@
     pr_ref:  # 9acf
     description: "Since PR #2473 (the v21 pull request) (commit b05fab446) a Markdown link's span is computed from the inline node's byte offset (`_point_at(source, byte offset)`), in byte columns. The analyzer decodes the file with replacement, so one invalid byte becomes U+FFFD, which re-encodes to 3 bytes, and every offset after it in the paragraph is off by 2 per bad byte. Repro on the v21 branch tip 576d876dd: a.md = `# T`, blank line, `x \\xff [a](u) and [b](v)`; `analyze_markdown` called directly; observed link a start_col 6 (expected 4) and link b span line 3 col 17 to line 4 col 1, node id `markdown:a.md:3-4:b:link` (expected `3-3`, col 15 to 21); the control b.md with `z` in place of the bad byte gives 4 and 3-3. The end line enters the node id, so the defect moves node ids; whether the stable id reads the end line was not checked. Not checked on any real tree; other analyzers that compute byte columns after decoding with replacement were not reviewed."  # 9acf
     fields: {}  # 9acf
+- op: update  # 66f4
+  at: '2027-01-02T01:41:42Z'  # 66f4
+  by: agent  # 66f4
+  actor: jgstern_agent  # 66f4
+  clock: 2  # 66f4
+  nonce: 66f4  # 66f4
+  set: {}  # 66f4
+  add:  # 66f4
+    tags: [splitting_hairs]  # 66f4

@@ -34,3 +34,12 @@
   nonce: d68a  # d68a
   set:  # d68a
     description: "[REVIEW 2026-11-01, CURRENT] Review 2026-11-01 at dev 100b6fbb6e: analyze_nix_files on a fixture emits 2 identical edges for checkedShellScript {..} ''..'' and 3 for three 1 2 3. hypergumbo run shows one of each because deduplicate_edges collapses identical (src,dst,type,line) edges, so the duplicates are analyzer-level only; the behavior map is unaffected. (Original text below; the review entry in the thread has the evidence.)\n\nFOUND 2026-09-24 in WI-mapor's nix A/B (postgrest). A curried application emits one calls edge per application level.\n\n`checkedShellScript { name = ...; } ''...''` parses as apply_expression(apply_expression(checkedShellScript, {...}), ''...''). Pass 2 visits BOTH apply_expression nodes, and each resolves its innermost function to checkedShellScript, so one call site yields 2 identical edges at one line. Present on dev before WI-mapor (13 edges on postgrest, 6 of them in 3 duplicate pairs), and unchanged by it.\n\nASKED: emit the edge from the OUTERMOST apply_expression of a chain only (skip an apply_expression whose parent is an apply_expression with it as the function child). Measure the edge delta on postgrest and loki."  # d68a
+- op: update  # 7fa0
+  at: '2027-01-02T01:41:21Z'  # 7fa0
+  by: agent  # 7fa0
+  actor: jgstern_agent  # 7fa0
+  clock: 4  # 7fa0
+  nonce: 7fa0  # 7fa0
+  set: {}  # 7fa0
+  add:  # 7fa0
+    tags: [splitting_hairs]  # 7fa0

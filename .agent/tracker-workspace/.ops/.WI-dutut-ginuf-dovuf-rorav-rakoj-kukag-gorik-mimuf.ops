@@ -20,3 +20,12 @@
     pr_ref:  # 5dae
     description: "A Common Lisp defgeneric has no body but carries a complexity figure (cc 1), so repeat-finder compares it, finds no shape, and counts it in the 'Not compared, no shape' line: a body-less declaration reported as a shape gap.\nREPRO (checked by running, ~/hg_wt_scratch/rf_decisions/kinds3/): a file with (defgeneric area (shape)) and one defmethod; repeat-finder's summary counts the generic under not_compared_no_shape. The census gate never saw it: the stable-id floor fixture corpus has no defgeneric.\nCLOSE WHEN: a defgeneric carries no complexity figure (it has no control flow to count), or the census names it as BODYLESS; and the census corpus holds a defgeneric so the gate sees the cell."  # 5dae
     fields: {}  # 5dae
+- op: update  # ba4a
+  at: '2027-01-02T01:40:09Z'  # ba4a
+  by: agent  # ba4a
+  actor: jgstern_agent  # ba4a
+  clock: 2  # ba4a
+  nonce: ba4a  # ba4a
+  set: {}  # ba4a
+  add:  # ba4a
+    tags: [splitting_hairs]  # ba4a

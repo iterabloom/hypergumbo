@@ -18,3 +18,21 @@
     pr_ref:  # a0f1
     description: "The scip-java backend (PR #2573) is built, recorded and measured for Java and Kotlin only. scip-java indexes Scala through sbt or a Scala compiler plugin; no Scala index has been recorded, no Scala repository measured, and the package README says Scala is not claimed.\nWHAT IT WOULD TAKE: a feasibility run of scip-java on one sbt repository (does it write an index here, with what hosts and tools); a recorded sbt sample beside the Maven and Gradle ones; the merge anchor for Scala declarations (the JVM anchor covers Java and Kotlin); a with/without comparison.\nCLOSE WHEN: a recorded Scala sample is held to its recording by the scip-java CI job, and the README states what the backend adds on one Scala repository; or the owner rules Scala out of scope."  # a0f1
     fields: {}  # a0f1
+- op: update  # c9cf
+  at: '2027-01-02T02:10:39Z'  # c9cf
+  by: agent  # c9cf
+  actor: jgstern_agent  # c9cf
+  clock: 2  # c9cf
+  nonce: c9cf  # c9cf
+  set: {}  # c9cf
+  add:  # c9cf
+    isbefore: [WI-salim-vifas-tohot-damub-rotam-dakof-gadiv-rason]  # c9cf
+- op: update  # 51a5
+  at: '2027-01-02T02:25:31Z'  # 51a5
+  by: agent  # 51a5
+  actor: jgstern_agent  # 51a5
+  clock: 3  # 51a5
+  nonce: 51a5  # 51a5
+  set: {}  # 51a5
+  remove:  # 51a5
+    isbefore: [WI-salim-vifas-tohot-damub-rotam-dakof-gadiv-rason]  # 51a5

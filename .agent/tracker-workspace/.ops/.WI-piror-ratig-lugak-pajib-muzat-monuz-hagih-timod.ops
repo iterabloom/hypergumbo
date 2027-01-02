@@ -33,3 +33,12 @@
   nonce: f677  # f677
   set:  # f677
     description: "[REVIEW 2026-11-01, CURRENT] 2026-11-01 review @100b6fbb6e (js_ts.py:4513-4560): a JS fixture confirms that return-position and ternary arrows yield no function node. The description's template-substitution example is wrong: in `${items.map(x => x.id)}` the arrow is a call argument and IS extracted (_cb_map node emitted). Only a bare arrow directly in a substitution, e.g. `${(() => 1)}`, is unextracted. The deferral rationale still holds and the guard tests still exist. (Original text below; the review entry in the thread has the evidence.)\n\nDeferred remainder of WI-zavad's anonymous-callback function-node slice (PR #4258, emission-parity F2). The slice extracted anonymous functions in the two documented idioms (call-argument callbacks incl. new Promise/new X constructor executors, and IIFEs) per the human-chosen Option-1 scope. Anonymous arrows in OTHER positions are NOT extracted: return-position (`function make(){ return () => cleanup(); }`), ternary (`cond ? () => a() : () => b()`), and template-substitution (`${items.map(x => x.id)}`). Measured blast radius on hypergumbo's own 20 JS/TS files: ~19 of 123 anonymous functions fall in these positions (the other ~104 are the call-arg+IIFE idioms now handled). RATIONALE FOR DEFERRAL: these positions have no call-site anchor for a companion incoming edge, so extracting them would inflate dead-code false-positives (the very metric INV-pohik/WI-lirob are trying to reduce); _classify_anon_function (js_ts.py) returns None for them by design. LOW priority: they carry no I/O (not an io-boundary concern) and the call-graph attribution for body-calls inside them already walks up to the enclosing named function. Revisit only after the Option-1 bakeoff numbers land and if a concrete need surfaces. The exclusion is locked by test_return_position_arrow_not_extracted / test_ternary_arrow_not_extracted (now with positive controls)."  # f677
+- op: update  # 9c55
+  at: '2027-01-02T01:41:52Z'  # 9c55
+  by: agent  # 9c55
+  actor: jgstern_agent  # 9c55
+  clock: 4  # 9c55
+  nonce: 9c55  # 9c55
+  set: {}  # 9c55
+  add:  # 9c55
+    tags: [splitting_hairs]  # 9c55

@@ -51,3 +51,12 @@
   clock: 5  # 3583
   nonce: '3583'  # 3583
   message: "P2 REVIEW 2026-11-01 (dev 24d0b860ee; owner-requested re-check of the 51 open P2 violated/todo_hard/todo_soft items; fixtures and outputs under ~/hypergumbo_lab_notebook/p2_review_11012026/C1/). VERDICT: CURRENT; all three unclosed parts reproduce (probe C1/votoj_probe.py, logs beside it). A def/use: clear -> bare re-import of py_def_use/ts_def_use -> []; ensure() -> 7 restored (the fixed half). B DDG: clear_ddg_languages() -> ensure() returns True with DDG []; both cleared -> def/use 7, DDG 6 - python missing (registered at ddg_build.py:1030 inside core). C analyzers: 119 -> clear_registry()+ensure_discovered() -> 0; bare re-import of 154 modules -> 0 (conftest.py:18-47 works around per session). D linkers: 63 registered -> clear_registry() + bare re-import -> 0; importlib.reload of each -> 63 - restorable only by reload, no restore function exists. No gate asserts restorability. ROOT-CAUSE GROUP: open-by-default contract with no mechanical guard (with WI-vukor, INV-linan, WI-kajip). Status unchanged."  # 3583
+- op: update  # 2697
+  at: '2027-01-02T01:39:28Z'  # 2697
+  by: agent  # 2697
+  actor: jgstern_agent  # 2697
+  clock: 6  # 2697
+  nonce: '2697'  # 2697
+  set: {}  # 2697
+  add:  # 2697
+    tags: [done_ish]  # 2697

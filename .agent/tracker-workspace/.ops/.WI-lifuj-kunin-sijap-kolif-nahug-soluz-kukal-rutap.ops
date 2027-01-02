@@ -20,3 +20,12 @@
     pr_ref:  # 5433
     description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. `local _M = {}; function _M.f() end; local g = _M.f; function h() g(); _M.f() end`: g() gives h -> _M.f with resolved_by=import and evidence_type=require_alias_call; _M.f() gives lexical_scope / ast_call. lua.py ~1301 sends every bare-name denotation other than function/local to IMPORT, including a member of a local owner. Target and confidence are right; only the provenance is wrong. r20, v17."  # 5433
     fields: {}  # 5433
+- op: update  # c502
+  at: '2027-01-02T01:40:37Z'  # c502
+  by: agent  # c502
+  actor: jgstern_agent  # c502
+  clock: 2  # c502
+  nonce: c502  # c502
+  set: {}  # c502
+  add:  # c502
+    tags: [splitting_hairs]  # c502

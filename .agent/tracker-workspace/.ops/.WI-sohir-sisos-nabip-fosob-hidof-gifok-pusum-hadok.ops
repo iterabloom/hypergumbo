@@ -20,3 +20,12 @@
     pr_ref:  # c389
     description: "Construct: an x86inc function declared once per preprocessor branch, `%if ARCH_X86_64` / `cglobal foo, 3, 3, 8` / `%else` / `cglobal foo, 3, 3, 6` / `%endif`. Since PR #2473 (the v21 pull request) each cglobal line is a function named name + cpu suffix, so both branches give `foo_sse2` with the same hashed inputs. Repro: that file after `SECTION .text` / `INIT_XMM sse2`; `python small/tools/run_ties.py ties.json run <dir> --out m.json` on tip 576d876dd: one pre-split tie `[\"a.asm\",\"hgstableid21:6e79a0b97a049e28\",\"asm\",\"function\",[\"foo_sse2\",\"foo_sse2\"]]`; the occurrence split gives the two order-dependent ids. Expected: the branch is part of identity (the way C2 names a C preprocessor branch), or one symbol for the alternatives. Seen: libavcodec/x86, 49 tie groups after the change (42 before), e.g. alacdsp.asm:28-31 (from the v21 builder's arm). Fixing it changes a stable-id hash input: a stable-id bump, owner-ruled. Not checked: the local labels after such a pair (only the second cglobal owns them in the probe)."  # c389
     fields: {}  # c389
+- op: update  # 9e98
+  at: '2027-01-02T01:41:57Z'  # 9e98
+  by: agent  # 9e98
+  actor: jgstern_agent  # 9e98
+  clock: 2  # 9e98
+  nonce: '9e98'  # 9e98
+  set: {}  # 9e98
+  add:  # 9e98
+    tags: [splitting_hairs]  # 9e98

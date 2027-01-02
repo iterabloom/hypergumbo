@@ -120,3 +120,10 @@
   clock: 15  # b2b2
   nonce: b2b2  # b2b2
   message: "OWNER'S RULING, 2026-12-30: CLOSE CONDITION (7) IS MET. The wall time of one large selection, local against remote, is recorded: the four-shard run of 2,300 test files took 10 min 0 s remote against 45 min 38 s local for the whole command, and 379 s against 2,222 s for the tests alone (the run two notes up, four runners, one shard each, none run locally).\n\nMet by the owner's rulings so far: (2) and (7). Not met: (1) and (6), which wait for step 4; (3), where the repository unreachable and a runner stopped mid-shard are not shown on the runner VMs; (4) and (5), shown with stand-ins only. The item stays open."  # b2b2
+- op: discuss  # f2d7
+  at: '2027-01-01T21:25:44Z'  # f2d7
+  by: agent  # f2d7
+  actor: jgstern_agent  # f2d7
+  clock: 16  # f2d7
+  nonce: f2d7  # f2d7
+  message: "FIRST MERGE RUN ON A RUNNER VM, 2027-01-01 (the owner switched `worker_jobs` on, on one machine, and `claim_wait_seconds` to 120 on the worker's). Job 39, tip 51173cf40: offered 21:11:47Z, claimed 10 s later, answered 21:24:38Z; `woodpecker exec` ran all 14 steps, each exit 0, no machine failure; the worker moved dev on that result. It ran beside the scheduled full suite of 21:00Z. Until then `woodpecker exec` on a runner had been shown with stand-ins only. NOT SHOWN: a runner that stops in the middle of a merge run."  # f2d7

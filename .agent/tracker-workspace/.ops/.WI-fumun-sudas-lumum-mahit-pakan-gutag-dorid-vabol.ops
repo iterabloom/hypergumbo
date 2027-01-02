@@ -19,3 +19,12 @@
     pr_ref:  # bd44
     description: "REPRO: survey mini-redis and reqwest/src: `assert_eq!(b\"world\", &message.content[..])` gives `calls` onto `Message::content` (resolved_by name); `trace!(.., thread::current().id())` gives `calls` onto `Verbose::id` (same_file). 2 on mini-redis, 4 on reqwest; on the recorded aardvark-dns fixture `CtrEntry::id` and `DNSBackend::ip_mappings` (the two tree-sitter-only in-repo calls of docs/audits/0019).\nMECHANISM: not read; the name-only token scan of a macro token tree takes a field read (or a method call whose name equals a field's) for a call and binds it to a `field` symbol.\nEXTENT: Rust macro bodies. 8 edges across the three trees.\nCLOSE WHEN: the macro scan emits no `calls` edge whose dst kind is field.\n\nFound while building WI-jatob's type-used hop (2026-12-05). Not queued."  # bd44
     fields: {}  # bd44
+- op: update  # 48f0
+  at: '2027-01-02T01:40:13Z'  # 48f0
+  by: agent  # 48f0
+  actor: jgstern_agent  # 48f0
+  clock: 2  # 48f0
+  nonce: 48f0  # 48f0
+  set: {}  # 48f0
+  add:  # 48f0
+    tags: [splitting_hairs]  # 48f0

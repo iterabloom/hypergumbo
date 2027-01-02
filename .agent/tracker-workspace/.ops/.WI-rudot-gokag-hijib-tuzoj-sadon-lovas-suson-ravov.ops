@@ -21,3 +21,12 @@
     pr_ref:  # 5204
     description: "REPRO (dev ca1a9387b; probe ~/hg_wt_scratch/batch7/rust/dprobe, case unwrap_no_q): `fn query(&self) -> Result<Data, ConfigError>`; `let d = e.query(); d.parse();` gives the stub `parse` the hint Data. Pinned as intended behaviour by test_unwrapped_result_return_chains.\n\nMECHANISM: the registry stores the unwrapped inner type of a wrapper return, and _infer_type_from_rust_rhs strips `?` and the unwrap family, so the hint is the same with and without them. The owner's ruling for the shared pass (2026-12-03) is that nothing is unwrapped; the analyzer's own older typing is wider.\n\nEXTENT: every Rust `let` typed from a method or free-function return, and inline receivers. Not counted on the trees. Precision of the hints so made: not measured.\n\nCLOSE WHEN: no hint comes from a wrapper return unless the source writes the unwrapping (`?`, .unwrap(), .expect()), or the owner rules that the wider typing stands; the pinned test says which."  # 5204
     fields: {}  # 5204
+- op: update  # c55e
+  at: '2027-01-02T01:41:07Z'  # c55e
+  by: agent  # c55e
+  actor: jgstern_agent  # c55e
+  clock: 2  # c55e
+  nonce: c55e  # c55e
+  set: {}  # c55e
+  add:  # c55e
+    tags: [splitting_hairs]  # c55e

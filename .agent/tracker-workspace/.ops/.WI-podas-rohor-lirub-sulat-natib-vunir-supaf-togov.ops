@@ -19,3 +19,12 @@
     pr_ref:  # ceeb
     description: "REPRO (from the WI-gifak stage-3 group D worker, ~/hg_wt/GIFAK_S3_D.md): an LLVM IR `define` whose body has a conditional `br i1 %c, label %a, label %b` reports cyclomatic_complexity 1.\n\nMECHANISM: not investigated; the complexity counter's decision node types for llvm_ir apparently do not include a conditional branch (or switch).\n\nCLOSE WHEN: a define with one conditional br reports 2 (test), switch and indirectbr are checked, and the decision types are listed."  # ceeb
     fields: {}  # ceeb
+- op: update  # b519
+  at: '2027-01-02T01:41:00Z'  # b519
+  by: agent  # b519
+  actor: jgstern_agent  # b519
+  clock: 2  # b519
+  nonce: b519  # b519
+  set: {}  # b519
+  add:  # b519
+    tags: [splitting_hairs]  # b519

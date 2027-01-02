@@ -18,3 +18,12 @@
     pr_ref:  # 09a5
     description: "ADR-0063 declares entrypoint-kind a full axis and Entrypoint.kind carries '# axis: entrypoint-kind', but scripts/check-multi-value-field-axis-declaration scans only ir.py, datamodels.py and io_boundary.py (DEFAULT_CORE_FILES), so the declaration is unchecked. Widening it means: add entrypoints.py to DEFAULT_CORE_FILES, give every str field of its dataclasses an axis comment, widen the staged-file regex in .githooks/pre-commit (a test pins the two together), and update the rule's sentence in AGENTS.md. The last two are governance files.\n\nEvidence: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr7/giron/RESULTS.md (choice 12). Found while building the entry-kind PR (2026-11-21)."  # 09a5
     fields: {}  # 09a5
+- op: update  # ae31
+  at: '2027-01-02T01:41:50Z'  # ae31
+  by: agent  # ae31
+  actor: jgstern_agent  # ae31
+  clock: 2  # ae31
+  nonce: ae31  # ae31
+  set: {}  # ae31
+  add:  # ae31
+    tags: [splitting_hairs]  # ae31

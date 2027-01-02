@@ -56,3 +56,12 @@
   clock: 6  # 7ead
   nonce: 7ead  # 7ead
   message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: go: a generic receiver loses its type in the method name; grouped parameters and tuple results hash names. Run at dev 4e6dfd869 by a blind verifier: hypergumbo run ruduh/a --out a.json; hypergumbo run ruduh/b --out b.json (b renames grouped params a,b->c,d and result names q,err->z,e); read nodes name/stable_id/signature Observed: both trees: 'Stack.Push method hgstableid21:6264c69ad69fb360'; g bacfb0cf549f545c in both (sig '(a, b int) int' vs '(c, d int) int'); r 6756b3921338e253 in both; 'Map function ... signature (x T, f func(T) U) U' (no [T any, U any]) Parts: No longer hold: generic receiver now named Stack.Push; grouped param names and tuple-result names no longer hashed (same id across renames). Still holds: Symbol.signature omits type parameters (bullet 4). Bullet 3 (pointer strip) is a kept design note, not a defect. Verifier's note: Matches the item's own 2026-11-30 note that only bullet 4 is left. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b6/ (this item's row and work files)."  # 7ead
+- op: update  # 3cf2
+  at: '2027-01-02T01:39:38Z'  # 3cf2
+  by: agent  # 3cf2
+  actor: jgstern_agent  # 3cf2
+  clock: 7  # 3cf2
+  nonce: 3cf2  # 3cf2
+  set: {}  # 3cf2
+  add:  # 3cf2
+    tags: [done_ish]  # 3cf2

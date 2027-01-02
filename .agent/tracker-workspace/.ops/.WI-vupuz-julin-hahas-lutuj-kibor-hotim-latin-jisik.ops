@@ -19,3 +19,12 @@
     pr_ref:  # aa97
     description: "Found by the 2026-10-31 docstring staleness audit (dev 5f6b2af921): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_10312026/review and verify). Corpus impact not measured. supply_chain.py:1416-1439 reads only package.json `workspaces`; no production file reads pnpm-workspace.yaml. A pnpm-only fixture returns set(); the npm control returns its package. Visible effect today: the classification reason and step order, not the tier. v08."  # aa97
     fields: {}  # aa97
+- op: update  # 1e1e
+  at: '2027-01-02T01:41:26Z'  # 1e1e
+  by: agent  # 1e1e
+  actor: jgstern_agent  # 1e1e
+  clock: 2  # 1e1e
+  nonce: 1e1e  # 1e1e
+  set: {}  # 1e1e
+  add:  # 1e1e
+    tags: [splitting_hairs]  # 1e1e

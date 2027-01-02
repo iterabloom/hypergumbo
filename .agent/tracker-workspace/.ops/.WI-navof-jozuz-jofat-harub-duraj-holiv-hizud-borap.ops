@@ -19,3 +19,12 @@
     pr_ref:  # 90ea
     description: "Found by the 2026-12-15 docstring staleness audit (dev e71bcc2fd): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_12152026/review and verify). Corpus impact not measured. REPRO: one item holding 3 unread messages from a person; `_build_reply_first_guidance` prints \"1 unread message(s) from a person across 1 item(s)\", then \"(3 unread)\" on the item line. MECHANISM: stop_hook.py ~603-604 uses `unread_total` twice, and `unread_total = len(all_unread)` (~561-562) counts items. Present since the original commit; the tests use one message per item. CLOSE WHEN: the header's message count is the sum of the items' unread messages, with a test holding more than one message per item. r28, v05."  # 90ea
     fields: {}  # 90ea
+- op: update  # 2392
+  at: '2027-01-02T01:40:51Z'  # 2392
+  by: agent  # 2392
+  actor: jgstern_agent  # 2392
+  clock: 2  # 2392
+  nonce: '2392'  # 2392
+  set: {}  # 2392
+  add:  # 2392
+    tags: [splitting_hairs]  # 2392

@@ -26,3 +26,12 @@
   clock: 2  # 588a
   nonce: 588a  # 588a
   message: "2026-12-05, after PR #2576 (Rust constructions are instantiates edges; a variant construction references the variant): two more un-admitted partitions on the Rust trees, measured with scripts/check-edge-type-runtime-coherence and the allowlist (~/hg_wt_scratch/jatob3/rust/rc_<arm>_<tree>.txt). mini-redis 3 -> 4 offenders: (method/rust)->(field/rust) [calls, references]. reqwest/src 10 -> 12: (method/rust)->(field/rust) and (function/rust)->(field/rust), both [calls, references]; the existing (method/rust)->(external_symbol/rust) partition widens to [calls, instantiates, module_attr_ref]. The `references` half is the new variant reference; the `calls` half is two defects filed apart (WI-gosuk: the shared pass binds an imported variant construction as calls onto the variant; WI-fumun: the macro-body scan emits calls onto a struct field). The ratchet's corpus has no variant construction, so the gate stays green."  # 588a
+- op: update  # e268
+  at: '2027-01-02T01:40:18Z'  # e268
+  by: agent  # e268
+  actor: jgstern_agent  # e268
+  clock: 3  # e268
+  nonce: e268  # e268
+  set: {}  # e268
+  add:  # e268
+    tags: [splitting_hairs]  # e268

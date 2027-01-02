@@ -55,3 +55,12 @@
   clock: 6  # 0ff9
   nonce: 0ff9  # 0ff9
   message: "RE-CHECK 2026-11-02 on dev ae02786fca (WI-jomik acceptance sweep, after PR #2004: shared resolvers no longer guess among tied candidates; PR #2006: a Rust method call never binds a free function). VERDICT: STILL_REPRODUCES. Repro run: Filed fixture fx_masov, rebuilt at /home/jgstern_agent/hypergumbo_lab_notebook/jomik_member_recheck_11022026/scratch_B/masov: pkg/m.py has class Foo, then from pkg.other import Foo, then def use(x: Foo): return x.bar(). pkg/other.py has class Foo with bar(). Run with hypergumbo survey.. Observed: calls python:pkg/m.py:9-10:use:function -> python:pkg/m.py:2-3:Foo.bar:method L10 conf=0.85 res=True (evidence ast_call). This is the shadowed local Foo.bar, not pkg/other.py Foo.bar.. Note: This is the confidently-wrong resolved edge the review recorded. The variable map itself was not inspected; the evidence is this edge. Fixtures: /home/jgstern_agent/hypergumbo_lab_notebook/jomik_member_recheck_11022026/scratch_*/."  # 0ff9
+- op: update  # c253
+  at: '2027-01-02T01:40:43Z'  # c253
+  by: agent  # c253
+  actor: jgstern_agent  # c253
+  clock: 7  # c253
+  nonce: c253  # c253
+  set: {}  # c253
+  add:  # c253
+    tags: [splitting_hairs]  # c253

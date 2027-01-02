@@ -83,3 +83,12 @@
   clock: 10  # 586a
   nonce: 586a  # 586a
   message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: The Ruby and Lua screens of library names were written without the documentation at hand and are not checked against it. Run at dev 4e6dfd869 by a blind verifier: .venv/bin/python: import hypergumbo_lang_mainstream.ruby/lua; check the names the documentation readers (rulings_11292026/dolut/ruby.md, lua.md) reported missing against _RUBY_CORE_METHOD_NAMES, LUAJIT_OPENRESTY_TABLES, OPENRESTY_VALUE_METHODS; grep -rn -i 'from memory|as remembered' packages/*/src Observed: ruby 13 doc-missing core names now absent: []; jit.util present: True; ngx missing of decode_base64mime/run_worker_thread/semaphore: []; cosocket missing: []. grep: groovy.py:942 '_GROOVY_KEYWORDS ... written from that table as remembered, not checked against the page'; robot.py:105,719, ocaml.py:567, erlang.py:203, r_lang.py:858, clojure.py:626 still say 'from memory'; lua.py:807 ngx.process/ngx.errlog 'not checked against lua-resty-core's ow... Parts: NO LONGER HOLDS: Ruby and Lua screens (the title's two) are checked against their docs and the documented-missing names are in the lists (Swift/C++/Elixir corrections per thread, not re-run here). STILL HOLDS: groovy.py _GROOVY_KEYWORDS table unchecked ('as remembered'); 'from memory' rule texts at robot.py 105/719, ocaml.py 567, erlang.py 203, r_lang.py 858, clojure.py 626; lua's ngx.process/ngx.errlog not checked against lua-resty-core. The title's own subject (the Ruby and Lua screens) is done. Verifier's note: On the title alone (Ruby and Lua) this is FIXED; PARTLY because the item's own last discussion keeps it open for the groovy table and the 'from memory' texts, which grep shows unchanged. Names the readers called wrong (e.g. Lua gcinfo, string.gfind) are kept on purpose with a comment, by the owner-visible decision in PR #2463. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b9/ (this item's row and work files)."  # 586a
+- op: update  # e4af
+  at: '2027-01-02T01:39:34Z'  # e4af
+  by: agent  # e4af
+  actor: jgstern_agent  # e4af
+  clock: 11  # e4af
+  nonce: e4af  # e4af
+  set: {}  # e4af
+  add:  # e4af
+    tags: [done_ish]  # e4af

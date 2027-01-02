@@ -28,3 +28,12 @@
   clock: 2  # 2b3c
   nonce: 2b3c  # 2b3c
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/iobcat3/). VERDICT: CURRENT. 2026-11-01 review at 100b6fbb6e: rows unchanged (python.yaml:1259-1260 tempfile gettempprefix host_info_read; :314 inspect getfile fs_read; java.yaml:122-123 Path toFile fs_read). Fixture io-boundaries: fs_read inspect.getfile, fs_read java.nio.file.Path.toFile, host_info_read tempfile.gettempprefix. Stale tempfile completeness note ('gettempdir rowed under env_read', python.yaml:2130) still present. Premise holds. MECHANISM: row names a call that returns an in-memory value and crosses nothing. SHARES MECHANISM WITH: WI-lotaz,WI-tavir,WI-novap,WI-pusah."  # 2b3c
+- op: update  # 18a0
+  at: '2027-01-02T01:40:36Z'  # 18a0
+  by: agent  # 18a0
+  actor: jgstern_agent  # 18a0
+  clock: 3  # 18a0
+  nonce: 18a0  # 18a0
+  set: {}  # 18a0
+  add:  # 18a0
+    tags: [splitting_hairs]  # 18a0

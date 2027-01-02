@@ -27,3 +27,12 @@
   clock: 2  # 9f0a
   nonce: 9f0a  # 9f0a
   message: "Since PR #2473 (the v21 pull request) (f9acecdb9, INV-mujov) a merged C/C++ external node's display_label reads `cpp:external:<name>:unresolved`, with no module; when a reader of display_label is wired, it will not see a call's headers there (they are on each edge's dst_ref.module_path)."  # 9f0a
+- op: update  # 770d
+  at: '2027-01-02T01:41:02Z'  # 770d
+  by: agent  # 770d
+  actor: jgstern_agent  # 770d
+  clock: 3  # 770d
+  nonce: 770d  # 770d
+  set: {}  # 770d
+  add:  # 770d
+    tags: [splitting_hairs]  # 770d

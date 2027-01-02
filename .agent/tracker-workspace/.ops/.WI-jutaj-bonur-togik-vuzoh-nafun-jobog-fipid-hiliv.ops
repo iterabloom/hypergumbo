@@ -21,3 +21,12 @@
     pr_ref:  # c77e
     description: "Found by the 2026-11-30 docstring staleness audit (dev 050d43832): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_11302026/review and verify; fixtures under the session scratchpad audit/). Corpus impact not measured. _bare_call_source_module rule 3 (elixir.py ~747-749) checks only that the owner module is imported somewhere in the file (imported_modules at ~682 ignores only:/except:). `import Enum, except: [filter: 2]` plus `import Helpers` (with in-repo Helpers.filter/2): the survey has BOTH A.run -> Helpers.filter (right, from the shared linker) AND A.run -> elixir:Enum:0-0:filter:external_symbol (false), so the I/O catalogue sees an Enum.filter call that does not exist. Related, not the same: WI-jozap, WI-rakul. r11, v11."  # c77e
     fields: {}  # c77e
+- op: update  # 2739
+  at: '2027-01-02T01:40:30Z'  # 2739
+  by: agent  # 2739
+  actor: jgstern_agent  # 2739
+  clock: 2  # 2739
+  nonce: '2739'  # 2739
+  set: {}  # 2739
+  add:  # 2739
+    tags: [splitting_hairs]  # 2739

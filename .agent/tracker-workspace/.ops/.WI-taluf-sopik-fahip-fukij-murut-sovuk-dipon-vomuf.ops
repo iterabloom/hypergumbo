@@ -41,3 +41,12 @@
   clock: 4  # 8915
   nonce: '8915'  # 8915
   message: "PARKED (owner, 2026-12-24, in session): the split-suggest workstream is parked. The command is off dev (PR #2789) and kept on branch jgstern-agent/feat/split-suggest-archive. Every open item that touches it is set to needs_human_review at the owner's word; nothing here is worked until the owner reopens the workstream.\nRESIDUAL OUTSIDE split-suggest: none established. The mechanism is in cmd_split_suggest and the extent reads 'split-suggest only'. NOT CHECKED, as filed: what the other read commands say for a file the survey dropped whole. No item was filed for that."  # 8915
+- op: update  # 84a9
+  at: '2027-01-02T01:39:47Z'  # 84a9
+  by: agent  # 84a9
+  actor: jgstern_agent  # 84a9
+  clock: 5  # 84a9
+  nonce: 84a9  # 84a9
+  set: {}  # 84a9
+  add:  # 84a9
+    tags: [splitting_hairs]  # 84a9

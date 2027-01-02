@@ -28,3 +28,12 @@
   clock: 2  # a088
   nonce: a088  # a088
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/iobcat1/). VERDICT: CURRENT. Review 2026-11-01 on 100b6fbb6e: csharp fixture (class Svc : Stream; Svc.Frob()) -> csharp:Svc:0-0:Frob:external_symbol; ruby fixture (class Svc < ActiveRecord::Base; Svc.frob) -> ruby:Svc:0-0:frob with receiver_type_hint Svc. The cited _csharp_module_slot is now _csharp_unresolved_module (csharp.py:1518), still with no project-class check. Corpus counts remain unmeasured. MECHANISM: module slot filled from receiver spelling with no declared-in-repo guard (ADR-0051). SHARES MECHANISM WITH: WI-kazut,WI-lijab."  # a088
+- op: update  # 55e4
+  at: '2027-01-02T01:40:21Z'  # 55e4
+  by: agent  # 55e4
+  actor: jgstern_agent  # 55e4
+  clock: 3  # 55e4
+  nonce: '55e4'  # 55e4
+  set: {}  # 55e4
+  add:  # 55e4
+    tags: [splitting_hairs]  # 55e4

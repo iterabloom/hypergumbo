@@ -45,3 +45,12 @@
   nonce: '9711'  # 9711
   set:  # 9711
     description: "[REVIEW 2026-11-01, PARTLY-STALE] Reviewed 2026-11-01 at 100b6fbb6e: the W4 precondition is met (WI-rokup done 2026-07-30), the CI mypy job is blocking (ci.yml:247, WI-rabum done), and smart-test runs check-mypy-ratchet before pytest and refuses to test on a breach (0603296456). .githooks/pre-commit still contains no mypy call and dmypy does not exist. The warning-then-blocking phasing is moot; only the commit-time question (governance file) remains. (Original text below; the review entry in the thread has the evidence.)\n\nWire mypy invocation into the pre-commit hook script (.githooks or scripts/install-hooks). Initial phase: warning-only output to stderr; don't fail the commit. Transition to blocking once W4 (strict mode) is clean. Aim for IDE-style fast feedback via dmypy (W10) rather than full mypy on every commit."  # 9711
+- op: update  # b733
+  at: '2027-01-02T01:39:42Z'  # b733
+  by: agent  # b733
+  actor: jgstern_agent  # b733
+  clock: 5  # b733
+  nonce: b733  # b733
+  set: {}  # b733
+  add:  # b733
+    tags: [done_ish]  # b733

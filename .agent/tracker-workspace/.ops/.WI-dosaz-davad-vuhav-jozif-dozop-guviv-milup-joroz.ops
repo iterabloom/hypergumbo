@@ -21,3 +21,12 @@
     pr_ref:  # e569
     description: "Construct: a Haskell instance head holding a promoted list or constructor tick, e.g. `instance Show (Context '[])` next to `instance Show (Context' [])` (a type named `Context'`). The display names differ (built from parser tokens since PR #2473 (the v21 pull request)), but the stable id goes through core `layout_free`, which joins the tick to its neighbour token, so both names hash alike. Repro: a file with `data Context a = Context`, `data Context' a = Context'` and the two instances; run `python small/tools/run_ties.py ties.json run <dir> --out m.json` (the v21 notebook's tie recorder) on tip 576d876dd: one pre-split tie group `[\"T.hs\",\"hgstableid21:91d7d69c322ed29b\",\"haskell\",\"instance\",[\"Show (Context '[])\",\"Show (Context' [])\"]]`; the occurrence split then gives them two ids that depend on order. Expected: two different hashed names. Seen: probe fixture only; corpus count not measured (servant uses promoted lists). The test `test_type_level_operators_and_ticks_keep_their_tokens` documents the tie. Fixing it changes a stable-id hash input: a stable-id bump, owner-ruled. Not checked: other languages whose names carry a prime next to a quote (WI-sidus listed primes as closed)."  # e569
     fields: {}  # e569
+- op: update  # b0ce
+  at: '2027-01-02T01:41:39Z'  # b0ce
+  by: agent  # b0ce
+  actor: jgstern_agent  # b0ce
+  clock: 2  # b0ce
+  nonce: b0ce  # b0ce
+  set: {}  # b0ce
+  add:  # b0ce
+    tags: [splitting_hairs]  # b0ce

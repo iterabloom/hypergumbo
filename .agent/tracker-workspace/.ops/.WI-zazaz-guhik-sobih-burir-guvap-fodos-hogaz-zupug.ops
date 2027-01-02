@@ -19,3 +19,12 @@
     pr_ref:  # 76c3
     description: "REPRO (from the WI-gifak stage-3 group E worker): on the per-language fixture corpus (test_stable_id_floor_gate.py), python/src/greeter.py yields two nodes minted by the gRPC linker, `grpc_servicer:Greeter` (kind class) and `grpc_stub:Greeter` (kind function), one line each, origin the gRPC linker, protocol_origin None. repeat-finder compares them (kind class/function) and, as they carry no shape, counts them in its \"Not compared, no shape\" disclosure; the analyzer's own GreeterServicer and connect nodes already carry shapes.\n\nMECHANISM: repeat-finder's `_repeat_compares` excludes only nodes with protocol_origin; a linker's MARKER node (a framework-pattern node over a declaration the analyzer already emitted) has none, so it is compared like code. The census gate exempts the two cells as \"no parse tree\" (WI-gifak), which keeps the gate honest but leaves the disclosure overstating blindness on real repositories with gRPC (and any other linker that mints marker nodes of a compared kind).\n\nNOT CHECKED: which other linkers mint nodes of kind class/function/method without protocol_origin, and how many such nodes real repositories carry.\n\nCLOSE WHEN: linker-minted marker nodes are told apart from analyzer declarations by a field (not a name pattern) and repeat-finder neither compares nor counts them, with the linkers that mint such nodes listed."  # 76c3
     fields: {}  # 76c3
+- op: update  # 480c
+  at: '2027-01-02T01:41:29Z'  # 480c
+  by: agent  # 480c
+  actor: jgstern_agent  # 480c
+  clock: 2  # 480c
+  nonce: 480c  # 480c
+  set: {}  # 480c
+  add:  # 480c
+    tags: [splitting_hairs]  # 480c

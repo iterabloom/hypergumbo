@@ -19,3 +19,12 @@
     pr_ref:  # 403d
     description: "REPRO: `class Base { func f() {} }; class Sub: Base {}; extension Sub: Hashable { func g() { super.f() } }`: the `super.f()` in the extension is looked up on `Hashable`, the extension's first conformance, not on `Base`.\nMECHANISM: `swift.py`'s super branch walks to the nearest `class_declaration` (an extension parses as one) and reads THAT node's inheritance clause for the superclass.\nEXTENT: every `super.` call written in an extension body; not counted on any tree.\nCLOSE WHEN: the fixture's call resolves against the extended class's declared superclass.\nEvidence: step 8's Swift build and its review, 2026-12-07: maps ~/hg_wt_scratch/step8/swift/arms/{base,c1a,c1b,c1c}, lists under ~/hg_wt_scratch/step8/swift/cmp/, fixtures ~/hg_wt_scratch/step8/swift_review/fx/."  # 403d
     fields: {}  # 403d
+- op: update  # ee6c
+  at: '2027-01-02T01:41:15Z'  # ee6c
+  by: agent  # ee6c
+  actor: jgstern_agent  # ee6c
+  clock: 2  # ee6c
+  nonce: ee6c  # ee6c
+  set: {}  # ee6c
+  add:  # ee6c
+    tags: [splitting_hairs]  # ee6c

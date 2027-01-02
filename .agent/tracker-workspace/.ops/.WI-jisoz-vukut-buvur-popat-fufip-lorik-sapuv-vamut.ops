@@ -20,3 +20,12 @@
     pr_ref:  # fb41
     description: "REPRO (Swift and Scala branch, final tip; worker reading): swift-composable-architecture Sources/ComposableArchitecture/TestStore.swift:2497 `Self.off(showSkippedAssertions:)` binds the field Exhaustivity.off; the enum case `off(showSkippedAssertions:)` is what the call constructs.\n\nMECHANISM: inherited_calls' field step (site 2, step 2b) does not ask overload_arity.reaches, and a call written like a function on a static field name reaches enum cases with associated values, which the step does not consider.\n\nEXTENT: TCA only, this site (one of 5 wrong among 30 gained calls read at an earlier round). An enum case with associated values against a static func of the same name: code review 2 lists the shape as attacked without a finding.\n\nCLOSE WHEN: that site binds the enum case or stays unresolved, and a fixture with a static property and an enum case of one name pins it."  # fb41
     fields: {}  # fb41
+- op: update  # 7556
+  at: '2027-01-02T01:40:27Z'  # 7556
+  by: agent  # 7556
+  actor: jgstern_agent  # 7556
+  clock: 2  # 7556
+  nonce: '7556'  # 7556
+  set: {}  # 7556
+  add:  # 7556
+    tags: [splitting_hairs]  # 7556

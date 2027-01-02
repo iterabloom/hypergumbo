@@ -19,3 +19,12 @@
     pr_ref:  # cd24
     description: "CONDITION. A fetch that states HEAD is not linked to a GET route of the same path, though the server answers it with that handler.\n\nREPRO (~/hypergumbo_lab_notebook/filing_12312026/head, code of the branch for WI-hogap): `fetch('/api/orders', {method: 'HEAD'})` against `@app.get(\"/api/orders\")`: no edge. The plain fetch beside it links.\nBefore that branch the call was linked by accident, as a GET. Measured there: 16 calls of the corpus state HEAD.\nRFC 9110 9.3.2 defines HEAD as GET without the body. Flask, Express, Django, Rails and Starlette's Route answer it from the GET handler. FastAPI does NOT (405 unless declared), so the repro's own route is the case that must stay unlinked: the rule needs the route's framework.\n\nCLOSE WHEN: a HEAD fetch links to a GET route of a framework that serves it (each of those named above run, not read), and not to a FastAPI one."  # cd24
     fields: {}  # cd24
+- op: update  # 3315
+  at: '2027-01-02T01:41:38Z'  # 3315
+  by: agent  # 3315
+  actor: jgstern_agent  # 3315
+  clock: 2  # 3315
+  nonce: '3315'  # 3315
+  set: {}  # 3315
+  add:  # 3315
+    tags: [splitting_hairs]  # 3315

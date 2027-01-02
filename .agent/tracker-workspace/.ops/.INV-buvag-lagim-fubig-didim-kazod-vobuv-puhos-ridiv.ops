@@ -20,3 +20,12 @@
     fields:  # 1f22
       statement: "A test that a user-supplied zone is accepted asserts the run's return code, so a refusal (exit 2) fails it"  # 1f22
       root_cause: "The test discards cmd_verify_claims' return value and asserts only on stderr text"  # 1f22
+- op: update  # 327a
+  at: '2027-01-02T01:39:48Z'  # 327a
+  by: agent  # 327a
+  actor: jgstern_agent  # 327a
+  clock: 2  # 327a
+  nonce: 327a  # 327a
+  set: {}  # 327a
+  add:  # 327a
+    tags: [splitting_hairs]  # 327a

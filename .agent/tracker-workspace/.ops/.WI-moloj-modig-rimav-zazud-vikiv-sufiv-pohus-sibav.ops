@@ -42,3 +42,12 @@
   clock: 4  # f23e
   nonce: f23e  # f23e
   message: "SPLIT (owner-approved 2026-11-01). This item now covers part 1 only (value arms). Part 2, the conversion-call receiver typing, is now its own work item (title 'go: a method chained on a conversion call ...'), broadened to non-generic Plain(x).Bar(). Part 3, the generic-receiver method naming bare Foo instead of Box.Foo, is WI-jojam-zifav-rijur-pinug-zojim-makaz-hodaj-zolok."  # f23e
+- op: update  # 6a84
+  at: '2027-01-02T01:40:45Z'  # 6a84
+  by: agent  # 6a84
+  actor: jgstern_agent  # 6a84
+  clock: 5  # 6a84
+  nonce: 6a84  # 6a84
+  set: {}  # 6a84
+  add:  # 6a84
+    tags: [splitting_hairs]  # 6a84

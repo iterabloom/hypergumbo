@@ -26,3 +26,12 @@
   clock: 2  # 6e9d
   nonce: 6e9d  # 6e9d
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/docs2/). VERDICT: CURRENT. 2026-11-01 review on dev 100b6fbb6e: ir.py:942 ExternalRef.name still reads 'consumers display/lookup, never branch on the value itself' (line unchanged since 2026-05-20). io_boundary.classify_call_in_catalog (~5846) sets callee=dst_ref.name and passes it to strip_redundant_module_qualifier (~5775), which rpartitions it on '.' and compares components to the module hint, so the justification is still inaccurate. The precedent narrowing exists in io_boundary.py:822 (IoPrimitive.name 'never decomposed'). 11 'never branch on the value' clauses remain in ir.py/datamodels.py, none audited. MECHANISM: free-text axis justification asserts 'never branch on the value' but only presence, not truth, is gated; io_boundary decomposes ExternalRef.name."  # 6e9d
+- op: update  # 82ca
+  at: '2027-01-02T01:40:02Z'  # 82ca
+  by: agent  # 82ca
+  actor: jgstern_agent  # 82ca
+  clock: 3  # 82ca
+  nonce: 82ca  # 82ca
+  set: {}  # 82ca
+  add:  # 82ca
+    tags: [splitting_hairs]  # 82ca

@@ -27,3 +27,12 @@
   clock: 2  # 8789
   nonce: '8789'  # 8789
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/iobcat3/). VERDICT: CURRENT. 2026-11-01 review at 100b6fbb6e: fixture with in-file class ByteReader.readByte and 'import reader._; readByte()' -> io-boundaries ipc_recv scala.io.StdIn.readByte <- G.parse; survey edge G.parse -> scala:external:0-0:readByte:external_symbol with no call_construct or superseded_by. Positive control 'import scala.io.StdIn._; readInt()' still lands on the external slot. WI-vidof is done and does not cover this, as the item says. MECHANISM: bare call's module slot not derived from the import scope (value import or object import). SHARES MECHANISM WITH: WI-vahad."  # 8789
+- op: update  # cf36
+  at: '2027-01-02T01:40:55Z'  # cf36
+  by: agent  # cf36
+  actor: jgstern_agent  # cf36
+  clock: 3  # cf36
+  nonce: cf36  # cf36
+  set: {}  # cf36
+  add:  # cf36
+    tags: [splitting_hairs]  # cf36

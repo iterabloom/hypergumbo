@@ -21,3 +21,12 @@
     pr_ref:  # fccf
     description: "Construct: a file that exports a name and also holds an object literal with a function under the same key: `export function k() { return 1 }` and `const o = { k: function () { return 2 } }`. `_mark_exported_symbols` matches by short name, so the key function o.k (a symbol since PR #2473 (the v21 pull request), commit 7799d3777) is marked exported too; the same was already true of shorthand methods (`{ k() {} }`). Repro on 576d876dd: analyze_javascript on that file gives `function k` line 1 is_exported True and `function k` line 2 is_exported True; expected False for line 2 (a CommonJS `module.exports = { k: function }` object is exported by position, which commit 7799d3777 already does). Effect: an exported flag hides the key function from dead-code-maybe and any consumer that treats exported symbols as entry points. Reported by the jsts builder (RESULTS R6); seen on a fixture, not counted on a corpus. Not a stable-id input. Not checked: TypeScript namespaces."  # fccf
     fields: {}  # fccf
+- op: update  # 7be9
+  at: '2027-01-02T01:41:59Z'  # 7be9
+  by: agent  # 7be9
+  actor: jgstern_agent  # 7be9
+  clock: 2  # 7be9
+  nonce: 7be9  # 7be9
+  set: {}  # 7be9
+  add:  # 7be9
+    tags: [splitting_hairs]  # 7be9

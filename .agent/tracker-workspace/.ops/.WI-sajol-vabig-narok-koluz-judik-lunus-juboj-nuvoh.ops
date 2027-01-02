@@ -26,3 +26,12 @@
   clock: 2  # 2236
   nonce: '2236'  # 2236
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/langs2/). VERDICT: CURRENT. 2026-11-01 review at dev 100b6fbb6e: func go(s: URLSession, m: FileManager) { run { [s = m] in s.zap3() } } still yields swift:URLSession:0-0:zap3 (receiver_type_hint URLSession), same as the unshadowed control zap4. swift.py has no capture_list handling (grep capture_list: 0 hits); later swift.py commits (WI-sogof, 7b57c9137c) do not touch it. MECHANISM: swift binding pass records nothing for capture_list_item, so an initialised capture does not shadow."  # 2236
+- op: update  # 0ab0
+  at: '2027-01-02T01:41:09Z'  # 0ab0
+  by: agent  # 0ab0
+  actor: jgstern_agent  # 0ab0
+  clock: 3  # 0ab0
+  nonce: 0ab0  # 0ab0
+  set: {}  # 0ab0
+  add:  # 0ab0
+    tags: [splitting_hairs]  # 0ab0

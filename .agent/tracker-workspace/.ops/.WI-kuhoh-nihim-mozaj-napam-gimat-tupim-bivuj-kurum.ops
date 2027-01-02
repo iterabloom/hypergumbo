@@ -47,3 +47,12 @@
   clock: 5  # 5177
   nonce: '5177'  # 5177
   message: "Met in PR #2389: the HTTP linker writes http_method on its calls edges, a key registered on symbol_meta only. Moving that meta into Edge.create(meta=...) is refused by the producer-axis ratchet (the key is not on edge_meta), and writing it after creation by subscript is refused by write-discipline rule 2 (construction + mutation, no declared discipline). The site keeps a whole-dict assignment that spreads the edge's own meta first, which is how it stays under the lax 'registered on some axis' rule."  # 5177
+- op: update  # 076a
+  at: '2027-01-02T01:40:34Z'  # 076a
+  by: agent  # 076a
+  actor: jgstern_agent  # 076a
+  clock: 6  # 076a
+  nonce: 076a  # 076a
+  set: {}  # 076a
+  add:  # 076a
+    tags: [splitting_hairs]  # 076a

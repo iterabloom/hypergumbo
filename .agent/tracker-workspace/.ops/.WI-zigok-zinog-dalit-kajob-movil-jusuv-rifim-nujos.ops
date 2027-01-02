@@ -20,3 +20,12 @@
     pr_ref:  # 2d0a
     description: "sync.py's git merge, rev-parse and diff calls build <remote>/<branch> refs without a -- separator; only the load-time validation of sync.remote and sync.branch (PR #2638) keeps a value from being read as an option. Defence in depth, no live defect known.\nCLOSE WHEN: every git call that takes a config-derived ref passes it after -- or as --end-of-options where git accepts it, and a test with a validation bypass (the value injected past the loader) runs no option."  # 2d0a
     fields: {}  # 2d0a
+- op: update  # 03e4
+  at: '2027-01-02T01:42:01Z'  # 03e4
+  by: agent  # 03e4
+  actor: jgstern_agent  # 03e4
+  clock: 2  # 03e4
+  nonce: '03e4'  # 03e4
+  set: {}  # 03e4
+  add:  # 03e4
+    tags: [splitting_hairs]  # 03e4

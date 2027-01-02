@@ -34,3 +34,12 @@
   clock: 3  # 8e0e
   nonce: 8e0e  # 8e0e
   message: "PARKED (owner, 2026-12-24, in session): the split-suggest workstream is parked. The command is off dev (PR #2789) and kept on branch jgstern-agent/feat/split-suggest-archive. Every open item that touches it is set to needs_human_review at the owner's word; nothing here is worked until the owner reopens the workstream.\nRESIDUAL MOVED to WI-sidak-tubih-motar-buzaz-nisob-fivab-sitas-zofom: the whole defect (it is in main(), not in the command), re-run on dev 1a305ce48 with search and symbols: stdout closed gives the same traceback at cli.py line 876 and rc 1; stderr closed gives rc 1. What stays here is only this item's repro on the split-suggest command."  # 8e0e
+- op: update  # c33e
+  at: '2027-01-02T01:39:45Z'  # c33e
+  by: agent  # c33e
+  actor: jgstern_agent  # c33e
+  clock: 4  # c33e
+  nonce: c33e  # c33e
+  set: {}  # c33e
+  add:  # c33e
+    tags: [splitting_hairs]  # c33e

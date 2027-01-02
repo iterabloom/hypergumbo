@@ -19,3 +19,12 @@
     pr_ref:  # d904
     description: "JavaScript/TypeScript `static` class field initialisers count as capture scopes under the exposed-referent rule. A static initialiser runs at class definition, but it shares its node type with instance fields, so names it mentions are treated as captured.\n\nMeasured by the WI-bamuj build agent: on its fixture the verdict moves to inconclusive (4) where the correct answer is confirmed (0). Evidence fast_smart_test_build_11172026/bamuj/.\n\nCLOSE WHEN the fixture reads confirmed and an instance-field control still withholds."  # d904
     fields: {}  # d904
+- op: update  # 80c1
+  at: '2027-01-02T01:41:04Z'  # 80c1
+  by: agent  # 80c1
+  actor: jgstern_agent  # 80c1
+  clock: 2  # 80c1
+  nonce: 80c1  # 80c1
+  set: {}  # 80c1
+  add:  # 80c1
+    tags: [splitting_hairs]  # 80c1

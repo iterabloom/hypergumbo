@@ -51,3 +51,12 @@
   clock: 5  # c251
   nonce: c251  # c251
   message: "Design record 2026-11-03 (lab stash_archaeology_11032026/): latex.py was on the TreeSitterAnalyzer hooks (extract_symbols_from_file, extract_edges_from_file, _find_source_files) in the Phase 4 draft of 2026-02-19, and ca20c7c5f1 the same morning replaced that with the wholesale analyze() override this invariant is about, citing 'single-pass or custom-flow' and no failure. draft_files/latex.py holds that version."  # c251
+- op: update  # c718
+  at: '2027-01-02T01:39:50Z'  # c718
+  by: agent  # c718
+  actor: jgstern_agent  # c718
+  clock: 6  # c718
+  nonce: c718  # c718
+  set: {}  # c718
+  add:  # c718
+    tags: [splitting_hairs]  # c718

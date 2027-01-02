@@ -20,3 +20,12 @@
     pr_ref:  # 9ab3
     description: "The TUI keeps its preferences under the XDG state directory even when paths.state_dir names another absolute directory, so a repository that moves its per-user files keeps its TUI preferences elsewhere.\nCLOSE WHEN: TUI preferences resolve through the same paths.state_dir as the journal and guidance (test with a custom absolute state_dir)."  # 9ab3
     fields: {}  # 9ab3
+- op: update  # fea8
+  at: '2027-01-02T01:42:01Z'  # fea8
+  by: agent  # fea8
+  actor: jgstern_agent  # fea8
+  clock: 2  # fea8
+  nonce: fea8  # fea8
+  set: {}  # fea8
+  add:  # fea8
+    tags: [splitting_hairs]  # fea8

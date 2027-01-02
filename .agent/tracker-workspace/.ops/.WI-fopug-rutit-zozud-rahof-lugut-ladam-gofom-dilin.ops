@@ -19,3 +19,12 @@
     pr_ref:  # 04e8
     description: "Found by the 2026-10-25 docstring staleness audit (dev 95c0ff7b93): a reviewer flagged it and a default-REJECT verifier confirmed it by reading the code itself (a repro where stated). Severity is not asserted; impact not measured on the corpus.\n\n- spec_validator.py: `_check_qualified_name_separator` iterates a str set, so the separator named in the message depends on PYTHONHASHSEED (breaks byte-determinism of the validation_report) -- evidence: spec_validator.py:746-747 `wrong = {\".\", \"::\", \"\\\\\"} - {separator}` / `for w in wrong:` with the message at :760 naming `{w!r}`. Repro: `_check_qualified_name_separator(\"id\", \"a.b::c\", \"php\", lambda l: \"\\\\\")` run under PYTHONHASHSEED=0..7 printed \"with separator '.'\" for seeds 0,1,2,3,6 and \"with separator '::'\" for seeds 4,5,7. Fix: iterate a fixed tuple, e.g. `tuple(s for s in (\".\", \"::\", \"\\\\\") if s != separator)`.\n\nADR-0043 section 6 byte-determinism.\n\nNot asserted: that the fix is the one sketched above, or that no other language has the same shape."  # 04e8
     fields: {}  # 04e8
+- op: update  # 8f2d
+  at: '2027-01-02T01:40:12Z'  # 8f2d
+  by: agent  # 8f2d
+  actor: jgstern_agent  # 8f2d
+  clock: 2  # 8f2d
+  nonce: 8f2d  # 8f2d
+  set: {}  # 8f2d
+  add:  # 8f2d
+    tags: [splitting_hairs]  # 8f2d

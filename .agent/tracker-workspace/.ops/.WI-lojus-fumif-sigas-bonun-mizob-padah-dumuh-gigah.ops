@@ -26,3 +26,12 @@
   clock: 2  # fbef
   nonce: fbef  # fbef
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/graph1/). VERDICT: CURRENT. Reviewed 2026-11-01 at dev 100b6fbb6e: FastAPI @app.websocket + JS new WebSocket fixture emits 3 references edges (ref_construct websocket_endpoint) and a ws calls edge, all evidence_type ast_call_direct; websocket.py:916 and middleware_chain.py:105 still hardcode it (line refs moved from ~864). Premise holds. MECHANISM: ADR-0028 Phase-3 fold hardcodes ast_call_direct on regex-detected (websocket) and line-adjacency (middleware) references edges. SHARES MECHANISM WITH: WI-vukor."  # fbef
+- op: update  # 4616
+  at: '2027-01-02T01:40:39Z'  # 4616
+  by: agent  # 4616
+  actor: jgstern_agent  # 4616
+  clock: 3  # 4616
+  nonce: '4616'  # 4616
+  set: {}  # 4616
+  add:  # 4616
+    tags: [splitting_hairs]  # 4616

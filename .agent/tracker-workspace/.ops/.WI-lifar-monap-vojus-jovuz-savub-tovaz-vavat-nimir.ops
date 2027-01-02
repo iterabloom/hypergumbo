@@ -18,3 +18,12 @@
     pr_ref:  # 7531
     description: "Go: ignore-tagged mains in one directory are linked to each other, and the legacy // +build ignore form is not read.\n\nREPRO: a directory with three package-main files each tagged //go:build ignore -> go.py (~line 7049) emits 3 references edges between them as build_tag_alternative, which inflates their out-degree (they are separate programs run with go run, not alternatives of one build). Separately, a file tagged only with the legacy // +build ignore line is not recorded as build-ignored. Found by PR 6 agent 2 (2026-11-20) while building WI-dufuz: ~/hypergumbo_lab_notebook/fast_smart_test_build_11172026/pr6/dufuz/RESULTS.md."  # 7531
     fields: {}  # 7531
+- op: update  # 4595
+  at: '2027-01-02T01:41:49Z'  # 4595
+  by: agent  # 4595
+  actor: jgstern_agent  # 4595
+  clock: 2  # 4595
+  nonce: '4595'  # 4595
+  set: {}  # 4595
+  add:  # 4595
+    tags: [splitting_hairs]  # 4595

@@ -19,3 +19,12 @@
     pr_ref:  # afc4
     description: "Found by the 2026-10-31 docstring staleness audit (dev 5f6b2af921): a reviewer flagged it and a default-REJECT verifier re-reproduced it on a fixture of its own (reports under ~/hypergumbo_lab_notebook/staleness_audit_10312026/review and verify). Corpus impact not measured. _CLASS_RE (mermaid.py:68) is applied regardless of diagram type; the docstring limits class to class diagrams. Both reproduced. v11."  # afc4
     fields: {}  # afc4
+- op: update  # f880
+  at: '2027-01-02T01:40:22Z'  # f880
+  by: agent  # f880
+  actor: jgstern_agent  # f880
+  clock: 2  # f880
+  nonce: f880  # f880
+  set: {}  # f880
+  add:  # f880
+    tags: [splitting_hairs]  # f880

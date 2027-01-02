@@ -19,3 +19,12 @@
     pr_ref:  # 1a22
     description: "OBSERVED (2026-12-07, step 8 Kotlin measurement, map ~/hg_wt_scratch/step8/kotlin/ma/after/): where a class constructs itself (okhttp `Headers.kt:332` `val EMPTY = Headers(emptyArray())` in the companion, `PublicSuffixDatabase.kt:156`, hpackjson `Story.kt:32`, `DerTest.kt:972`) the caller IS the class, and no edge from a class to itself is drawn, before or after step 8. After step 8 the edge to the chosen constructor is drawn (right), so those four sites have a constructor edge and no type edge: the two-edge form of a construction is incomplete there. \"Who constructs Headers\" asked of the type's incoming `instantiates` edges misses the site; asked of the constructor's, finds it.\nMECHANISM: a (caller, target) pair with caller == target is not drawn by the shared pass (a self-loop). Whether the caller should be the class at all is a second question: the code sits in a companion object or a property initializer, which have no symbol of their own (see the companion fact, WI-baduk).\nEXTENT: 4 sites on okhttp; detekt not counted. Other languages that will draw two edges (C++ today, Swift next) not checked.\nCLOSE WHEN: a ruling says whether a self-pair draws the type edge, and the four sites match it."  # 1a22
     fields: {}  # 1a22
+- op: update  # d1a9
+  at: '2027-01-02T01:41:59Z'  # d1a9
+  by: agent  # d1a9
+  actor: jgstern_agent  # d1a9
+  clock: 2  # d1a9
+  nonce: d1a9  # d1a9
+  set: {}  # d1a9
+  add:  # d1a9
+    tags: [splitting_hairs]  # d1a9

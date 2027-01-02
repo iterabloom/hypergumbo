@@ -20,3 +20,12 @@
     pr_ref:  # 94e7
     description: "REPRO (re-check fixture ~/hg_wt_scratch/step11/check4/fx/q_same, line 10, 2026-12-07; the same on released 8b20e37d1 and after PR #2602): an `Int`-backed enum declaring `init?(rawValue: String)` and, in the SAME file, an extension initializer calling `self.init(rawValue: code)`: the delegation is a `calls` edge to the String initializer at 0.95. Swift runs the synthesized `init?(rawValue: Int)`.\nMECHANISM: an in-file delegation is bound by the Swift analyzer's own chooser (`_choose_init`, hypergumbo_lang_mainstream/swift.py near 4538), which matches labels and does not ask the row of undeclared competitors in hypergumbo_core/construction.py. Across files the shared pass asks the row (PR #2602) and draws nothing.\nEXTENT: every in-file `self.init(..)` / `super.init(..)` where a memberwise, inherited or library-supplied initializer could be meant. Open delegations left to the analyzer on the three trees: Alamofire 3, swift-composable-architecture 12, swift-nio 3; how many of the BOUND in-file ones are wrong was not counted.\nCLOSE WHEN: the in-file and the cross-file delegation of one fixture get the same answer (one chooser), on q_same and on the fixtures of test_swift_delegations.py."  # 94e7
     fields: {}  # 94e7
+- op: update  # 7518
+  at: '2027-01-02T01:41:10Z'  # 7518
+  by: agent  # 7518
+  actor: jgstern_agent  # 7518
+  clock: 2  # 7518
+  nonce: '7518'  # 7518
+  set: {}  # 7518
+  add:  # 7518
+    tags: [splitting_hairs]  # 7518

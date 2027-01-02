@@ -27,3 +27,12 @@
   clock: 2  # 0a4c
   nonce: 0a4c  # 0a4c
   message: "The Elixir documentation confirms part 1 (modules-and-functions: nested module names \"are effectively independent\"): in a file with `defmodule A` and `defmodule A.B` (which imports ExternalLib), A.B's bare `helper(1)` binds A.helper where Elixir binds the imported ExternalLib.helper/1 (WI-dolut reader, rulings_11292026/dolut/elixir.md section 8, fixture fx/walk7)."  # 0a4c
+- op: update  # 0ff0
+  at: '2027-01-02T01:40:41Z'  # 0ff0
+  by: agent  # 0ff0
+  actor: jgstern_agent  # 0ff0
+  clock: 3  # 0ff0
+  nonce: 0ff0  # 0ff0
+  set: {}  # 0ff0
+  add:  # 0ff0
+    tags: [splitting_hairs]  # 0ff0

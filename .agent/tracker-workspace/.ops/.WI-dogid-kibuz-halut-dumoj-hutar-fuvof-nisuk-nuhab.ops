@@ -24,3 +24,12 @@
   clock: 2  # 4fe7
   nonce: 4fe7  # 4fe7
   message: "P3 REVIEW 2026-11-01 (dev 100b6fbb6e; owner-requested re-check of open P3 items last modified before 2026-10-20; fixtures under ~/hypergumbo_lab_notebook/p3_review_11012026/misc1/). VERDICT: CURRENT. Reviewed 2026-11-01 on dev 100b6fbb6e. audit_findings._REGISTRIES (L135-151) still holds only edge_type/symbol_kind/evidence_type; CallConstructValue (call_constructs.py:85-100) has no axis attribute; docs/surveys/call-construct-value-family-audit.md is still under surveys (docs/audits ends at 0026). Premise unchanged. MECHANISM: audit_findings._REGISTRIES has only the three heavyweight axes; CallConstructValue has no axis binding."  # 4fe7
+- op: update  # b58c
+  at: '2027-01-02T01:40:07Z'  # b58c
+  by: agent  # b58c
+  actor: jgstern_agent  # b58c
+  clock: 3  # b58c
+  nonce: b58c  # b58c
+  set: {}  # b58c
+  add:  # b58c
+    tags: [splitting_hairs]  # b58c

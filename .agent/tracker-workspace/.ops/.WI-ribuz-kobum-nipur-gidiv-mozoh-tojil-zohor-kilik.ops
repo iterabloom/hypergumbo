@@ -20,3 +20,12 @@
     pr_ref:  # a4c4
     description: "A repository with no tracker config moved its per-user files to XDG state in tracker 0.13.0. recover and reconcile also read the legacy journal root, but guidance and reflection state written under ~/hypergumbo_lab_notebook before the upgrade are not read or moved.\nCLOSE WHEN: on first use after the upgrade, a config-less repository's guidance and reflection state are found in the legacy location (read or moved, said in the output), shown by a test."  # a4c4
     fields: {}  # a4c4
+- op: update  # a566
+  at: '2027-01-02T01:41:55Z'  # a566
+  by: agent  # a566
+  actor: jgstern_agent  # a566
+  clock: 2  # a566
+  nonce: a566  # a566
+  set: {}  # a566
+  add:  # a566
+    tags: [splitting_hairs]  # a566

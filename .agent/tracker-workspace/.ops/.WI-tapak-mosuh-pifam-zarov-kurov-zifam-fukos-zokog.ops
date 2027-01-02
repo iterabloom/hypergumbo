@@ -88,3 +88,12 @@
   clock: 10  # 2d5d
   nonce: 2d5d  # 2d5d
   message: "Re-scoped 2026-12-02 (owner: re-scope the partly-fixed items of the WI-sagiv pilot). Title was: mypy: adopt NewType for identifier types (StableId, NodeId, EdgeId, ConfigFingerprint). Run at dev 4e6dfd869 by a blind verifier: .venv/bin/python: enumerate NewTypes in hypergumbo_core.ir (objects with __supertype__) and typing.get_type_hints() of Symbol, Edge, AnalysisRun for id/src/dst/stable_id/fingerprint/config_fingerprint/run_id/edge_key fields; grep 'NewType(' in packages/*/src Observed: NewType NodeId, RepoFingerprint, ShapeId, StableId (all over str). Symbol.id NodeId, Symbol.stable_id Optional[StableId], Symbol.fingerprint Optional[str], origin_run_id str; Edge.id str, Edge.src NodeId, Edge.dst str, Edge.edge_key Optional[str]; AnalysisRun.config_fingerprint str. Only 4 NewType definitions in src (ir.py:140-167). Parts: FIXED: StableId, NodeId (also ShapeId, RepoFingerprint) are NewTypes on their fields. STILL HOLDS: no EdgeId (Edge.id str), no ConfigFingerprint (AnalysisRun.config_fingerprint str), and the four the thread keeps open (EdgeId, RunId, EdgeKey, SymbolFingerprint) are plain str. Verifier's note: Owner ruling 2026-11-19 left EdgeId/RunId/EdgeKey/SymbolFingerprint unscheduled; ConfigFingerprint's original rationale (INV-lidul) is void per the item's review. Evidence: ~/hypergumbo_lab_notebook/done_never_closed_pilot_12022026/verify/b5/ (this item's row and work files)."  # 2d5d
+- op: update  # 075a
+  at: '2027-01-02T01:39:44Z'  # 075a
+  by: agent  # 075a
+  actor: jgstern_agent  # 075a
+  clock: 11  # 075a
+  nonce: 075a  # 075a
+  set: {}  # 075a
+  add:  # 075a
+    tags: [done_ish]  # 075a
