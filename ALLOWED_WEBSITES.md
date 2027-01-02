@@ -302,6 +302,19 @@
 #     -> https://release-assets.githubusercontent.com/... (a signed URL)
 #   (owner, 2026-12-28: the Lean toolchain, its installer, and the curl
 #   build Mathlib's cache tool fetches; see "The Lean toolchain" below)
+#   https://github.com/sourcegraph/scip-clang/releases/download/<tag>/<file>
+#     -> https://release-assets.githubusercontent.com/... (a signed URL)
+#   https://github.com/pioarduino/platform-espressif32/releases/download/<tag>/<file>
+#   https://github.com/pioarduino/esp_install/releases/download/<tag>/<file>
+#   https://github.com/pioarduino/registry/releases/download/<tag>/<file>
+#   https://github.com/espressif/arduino-esp32/releases/download/<tag>/<file>
+#     -> https://release-assets.githubusercontent.com/... (a signed URL)
+#   (owner, 2027-01-01: the C and C++ indexer, and what OpenMQTTGateway's
+#   ESP32 builds need. Its settings name the pioarduino platform, which names
+#   the other three. The same settings also name a build of the ESP32
+#   libraries from a fork, theengs/esp32-arduino-lib-builder: that one is not
+#   allowed, and Espressif's own, the platform's default, is used instead. See
+#   "The C# and C/C++ indexer trials" below)
 # HOW IT IS KEPT, since a host entry alone cannot say "only by this route":
 # the download is made by hand, one hop at a time with redirects not
 # followed automatically, and stops if a hop is not the one written above;
@@ -353,6 +366,48 @@
 - go.dev
 - proxy.golang.org
 - sum.golang.org
+
+# The C# and C/C++ indexer trials. RATIONALE: hypergumbo has no type backend
+# for C#, C or C++. Before one is built, scip-dotnet and scip-clang are each
+# tried on a few well-known public repositories, and the result decides
+# whether the backend is worth building (owner approval 2027-01-01).
+#   mcr.microsoft.com  Microsoft's container registry: the .NET SDK image the
+#                      C# trial runs in
+#   api.nuget.org      the NuGet package service: scip-dotnet itself, and the
+#                      packages a repository under trial declares
+#                      (nuget.org, listed above, is the web site)
+#   api.registry.platformio.org, api.registry.nm1.platformio.org
+#   dl.registry.platformio.org, dl.registry.nm1.platformio.org
+#                      PlatformIO's package registry and its mirror: the ESP32
+#                      compiler, the Arduino core and the libraries a firmware
+#                      project declares. Read from the source of PlatformIO
+#                      Core 6.2.0, the version the trial pins; later versions
+#                      move to another domain, which is not listed
+# scip-clang is one release file on GitHub, allowed by its own route in the
+# carve-out above. PlatformIO itself comes from PyPI, with its telemetry
+# switched off.
+# SCOPE LIMIT, stated rather than left implicit: these hosts exactly,
+# read-only GET, no sign-in. `dotnet restore`, loading a .NET project and
+# configuring a firmware project can run build steps that the project or its
+# packages define, so they happen only in a throwaway rootless container that
+# mounts a copy of the repository, no home directory, no credentials and no
+# Docker socket. Packages are fetched first; the index is then made with the
+# container's network off. The image is pinned by digest, and the scip-clang
+# file's SHA-256 is recorded with the trial's result. Not listed, on purpose:
+# any other package feed a repository's NuGet.config names, and GitHub
+# release files outside the routes in the carve-out. OpenMQTTGateway's
+# Arduino libraries are cloned from github.com at the version it names, since
+# their archive links redirect to a host that is not listed. The Microsoft
+# and NuGet host names were written from memory, and none of the hosts had
+# been opened when this was written: a download that is redirected to a host
+# not listed here stops there, and the host goes back to the owner with what
+# asked for it.
+- mcr.microsoft.com
+- api.nuget.org
+- api.registry.platformio.org
+- api.registry.nm1.platformio.org
+- dl.registry.platformio.org
+- dl.registry.nm1.platformio.org
 
 # The Lean toolchain, for a machine-checked model of hypergumbo-social's
 # three invariants (a community row never makes a verdict cleaner; a rounded
