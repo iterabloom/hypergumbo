@@ -8,3 +8,16 @@ sources:
       start_at: callee
       functions:
         - cmd_install_backend
+    # cmd_install_backend calls the installer its backend's description holds
+    # (TypeBackend.install), which no analysis of the text can follow. So each
+    # installer is an entry of its own, else the claims would say nothing of the
+    # code that writes. tests/test_every_type_backend.py holds this list to the
+    # descriptions.
+    - module: hypergumbo_core.type_backends
+      start_at: callee
+      functions:
+        - _install_rust
+        - _install_go
+        - _install_java
+        - _install_python
+        - _install_typescript

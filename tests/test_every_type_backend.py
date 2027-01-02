@@ -7,6 +7,7 @@ check it. The recordings are found, not listed: a package without one fails.
 """
 # covers: packages/hypergumbo-core/src/hypergumbo_core/type_backends.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/backend_runner.py
+# covers: docs/hypergumbo-self-catalog/install_backend_sources.yaml
 # reads: packages/hypergumbo-lang-*/recorded/*/index.scip
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any, List, Tuple
 
 import pytest
+import yaml
 
 from hypergumbo_core import safety_zones
 from hypergumbo_core.analyze.base import AnalysisResult
@@ -107,6 +109,17 @@ def test_the_scripts_that_try_each_backend_try_them_all(script: str, table: str)
     finally:
         del sys.modules[loader.name]
     assert set(getattr(loaded, table)) == {one.program for one in TYPE_BACKENDS}
+
+
+def test_the_self_claims_start_at_every_installer() -> None:
+    """``install-backend`` calls the installer a description holds, and no
+    analysis of the text follows that call. So the claims on what installing
+    writes start at each installer too; one left out would hold by being unseen."""
+    catalogue = _PACKAGES.parent / "docs" / "hypergumbo-self-catalog" / "install_backend_sources.yaml"
+    rows = yaml.safe_load(catalogue.read_text(encoding="utf-8"))["sources"]["python"]
+    named = {(row["module"], name) for row in rows for name in row["functions"]}
+    command = ("hypergumbo_core.commands.backends", "cmd_install_backend")
+    assert named == {command} | {(one.install.__module__, one.install.__name__) for one in TYPE_BACKENDS}
 
 
 @EACH
