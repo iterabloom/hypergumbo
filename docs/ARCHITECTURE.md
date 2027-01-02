@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **539** Python modules: 167 in the language packages, of which 125 register an analyzer; 72 linkers (Protocol 11, Bridge 12, Framework 38, Infrastructure 11); 207 other core modules (11 of them analyzer infrastructure under `analyze/`), 37 CLI, 45 tracker
-- **87942** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22652, of which 12802 are functions, methods or classes
-- **362396** edges, test code included, by type:
-  - calls: 200127
-  - contains: 81799
-  - imports: 35139
-  - references: 22396
-  - instantiates: 16537
-  - module_attr_ref: 3627
-  - other: 2771
+- **535** Python modules: 161 in the language packages, of which 125 register an analyzer; 72 linkers (Protocol 11, Bridge 12, Framework 38, Infrastructure 11); 209 other core modules (11 of them analyzer infrastructure under `analyze/`), 37 CLI, 45 tracker
+- **87677** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22612, of which 12772 are functions, methods or classes
+- **361426** edges, test code included, by type:
+  - calls: 199781
+  - contains: 81537
+  - imports: 34941
+  - references: 22318
+  - instantiates: 16476
+  - module_attr_ref: 3618
+  - other: 2755
 
 ## Package Architecture
 
@@ -284,18 +284,18 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2502.1 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2506.9 | hypergumbo_core/ir.py |
 | `node_text` | function | 1881.1 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1373.4 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1226.7 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1113.8 | hypergumbo_core/analyze/base.py |
 | `iter_tree` | function | 1083.2 | hypergumbo_core/tree_walk.py |
 | `Edge` | class | 1013.2 | hypergumbo_core/ir.py |
-| `AnalysisRun` | class | 923.6 | hypergumbo_core/ir.py |
+| `AnalysisRun` | class | 906.4 | hypergumbo_core/ir.py |
 | `FileAnalysis` | class | 743.2 | hypergumbo_core/analyze/base.py |
 | `make_symbol_id` | function | 738.7 | hypergumbo_core/analyze/base.py |
-| `find_files` | function | 660.1 | hypergumbo_core/discovery.py |
-| `AnalysisResult` | class | 637.7 | hypergumbo_core/analyze/base.py |
+| `find_files` | function | 676.8 | hypergumbo_core/discovery.py |
+| `AnalysisResult` | class | 627.3 | hypergumbo_core/analyze/base.py |
 | `register_analyzer` | function | 599.0 | hypergumbo_core/analyze/registry.py |
 | `find_child_by_type` | function | 549.0 | hypergumbo_core/analyze/base.py |
 | `compute_cyclomatic_complexity` | function | 485.5 | hypergumbo_core/analyze/cyclomatic.py |
@@ -657,6 +657,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.backend_consent`**: Ask before a backend runs the analysed repository's code (ADR-0045 ...
 - **`hypergumbo_core.backend_install`**: ``hypergumbo install-backend``: everything one type-checker backend...
 - **`hypergumbo_core.backend_presence`**: Whether a type-checker backend is installed: the question, kept apa...
+- **`hypergumbo_core.backend_runner`**: How every type-checker backend runs: the gate, the run, and what a ...
 - **`hypergumbo_core.backend_selection`**: Precedence resolution for per-backend opt-in decisions (ADR-0045 ru...
 - **`hypergumbo_core.backend_trust`**: Per-repository backend trust grants (ADR-0045 rulings 5-8).
 - **`hypergumbo_core.behavior_map_io`**: Deprecation shim: ``behavior_map_io`` was renamed to ``survey_io`` ...
@@ -840,6 +841,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.tool_path`**: Find an external tool on ``PATH`` without finding one the analysed ...
 - **`hypergumbo_core.tool_probe`**: Availability probes: ask a backend's tool ``--version`` where the a...
 - **`hypergumbo_core.tree_walk`**: Walks over a tree-sitter tree: every node, in source order, without...
+- **`hypergumbo_core.type_backends`**: What hypergumbo knows of each type-checker backend, in one place.
 - **`hypergumbo_core.type_visibility`**: Which type a name means, as seen from one place in one file (ADR-00...
 - **`hypergumbo_core.user_config`**: User and project configuration files (ADR-0045 rulings 1, 2, 3, 5; ...
 - **`hypergumbo_core.validation_ratchet`**: Shrink-only ratchet comparison for validation-report violation matr...
@@ -1005,27 +1007,21 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_extended1.vhdl`**: VHDL analysis pass using tree-sitter-vhdl.
 - **`hypergumbo_lang_extended1.wolfram`**: Wolfram Language analysis pass using tree-sitter-wolfram.
 - **`hypergumbo_lang_extended1.zig`**: Zig language analyzer using tree-sitter.
-- **`hypergumbo_lang_rust_analyzer.analyzer`**: Registered analyzer entry point for the SCIP-backed Rust backend.
+- **`hypergumbo_lang_rust_analyzer.analyzer`**: Registered analyzer entry point for the rust-analyzer backend.
 - **`hypergumbo_lang_rust_analyzer.crate_units`**: Which crate target each Document of a rust-analyzer index belongs t...
-- **`hypergumbo_lang_rust_analyzer.gate`**: Gate for the SCIP-backed Rust analyzer.
-- **`hypergumbo_lang_rust_analyzer.graceful_degrade`**: Graceful-degrade orchestrator for the SCIP-backed Rust analyzer (WI...
 - **`hypergumbo_lang_rust_analyzer.invoke`**: Shell-out wrapper for ``rust-analyzer scip`` (WI-duzul Slice B-first).
 - **`hypergumbo_lang_rust_analyzer.library_names`**: What a rust-analyzer symbol outside the workspace is called in code.
 - **`hypergumbo_lang_rust_analyzer.translate`**: SCIP bytes → hypergumbo ``(Symbol, Edge)`` translation with rust.py...
-- **`hypergumbo_lang_scip_python.analyzer`**: Registered analyzer entry point for the scip-python backend (WI-nan...
-- **`hypergumbo_lang_scip_python.gate`**: Gate for the scip-python backend: on when its binary is installed.
+- **`hypergumbo_lang_scip_python.analyzer`**: Registered analyzer entry point for the scip-python backend.
 - **`hypergumbo_lang_scip_python.invoke`**: Shell-out wrapper for ``scip-python index`` (WI-nanom).
 - **`hypergumbo_lang_scip_python.translate`**: SCIP → hypergumbo IR for scip-python output (WI-nanom).
 - **`hypergumbo_lang_scip_typescript.analyzer`**: Registered analyzer entry point for the scip-typescript backend.
-- **`hypergumbo_lang_scip_typescript.gate`**: Gate for the scip-typescript backend: on by default, when installed.
 - **`hypergumbo_lang_scip_typescript.invoke`**: Shell-out wrapper for ``scip-typescript index``, and what it is ask...
 - **`hypergumbo_lang_scip_typescript.translate`**: SCIP → hypergumbo IR for scip-typescript output.
 - **`hypergumbo_lang_scip_java.analyzer`**: Registered analyzer entry point for the scip-java backend.
-- **`hypergumbo_lang_scip_java.gate`**: Opt-in gate for the scip-java backend.
 - **`hypergumbo_lang_scip_java.invoke`**: Shell-out wrapper for ``scip-java index``: which build, which goals...
 - **`hypergumbo_lang_scip_java.translate`**: SCIP → hypergumbo IR for scip-java output.
 - **`hypergumbo_lang_scip_go.analyzer`**: Registered analyzer entry point for the scip-go backend.
-- **`hypergumbo_lang_scip_go.gate`**: Gate for the scip-go backend: on when its program is installed.
 - **`hypergumbo_lang_scip_go.invoke`**: Shell-out wrapper for ``scip-go index``, one run per module.
 - **`hypergumbo_lang_scip_go.modules`**: Which modules scip-go is run on, and how their indexes become one.
 - **`hypergumbo_lang_scip_go.translate`**: SCIP → hypergumbo IR for scip-go output.
@@ -1197,8 +1193,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: e5c9b7849176
-  commit_count: 12612
+  commit: f1e894c4e289
+  commit_count: 12623
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
