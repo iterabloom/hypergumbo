@@ -218,6 +218,15 @@ class Command:
     cov_config: str = ""
 
 
+def _measured_there(repo: Path) -> list[str]:
+    """What a runner measures (``scripts/homelab/shard-run``): every package's source. A
+    shard run here measures the same. With less, its tests leave no lines for a package
+    the other shards did measure, and the coverage gate reads the gap as lines no test
+    reached."""
+    return [f"--cov={found.relative_to(repo)}" for found in sorted(repo.glob("packages/*/src"))
+            if found.is_dir()]
+
+
 def read_command(local: list[str], repo: Path) -> Command | None:
     """``local`` sorted into what is smart-test's own, what is a test file and what is
     neither; ``None`` when it is not a pytest command."""
@@ -245,7 +254,9 @@ def read_command(local: list[str], repo: Path) -> Command | None:
                 command.deselect = arg.split("=", 1)[1]
             if arg.startswith("--cov-config="):
                 command.cov_config = arg.split("=", 1)[1]
-            if not arg.startswith(NOT_PER_SHARD):
+            if arg.startswith("--cov="):
+                command.kept += [a for a in _measured_there(repo) or [arg] if a not in command.kept]
+            elif not arg.startswith(NOT_PER_SHARD):
                 command.kept.append(arg)
         elif TEST_FILE.match(arg) and (repo / arg).is_file():
             command.files.append(arg)

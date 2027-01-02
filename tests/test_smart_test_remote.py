@@ -608,6 +608,22 @@ def test_a_shard_run_here_gets_smart_tests_command_less_what_is_once_per_run(
     assert remote.TARGETS not in argv and not [a for a in argv if remote.JUNIT in a]
 
 
+def test_a_shard_run_here_measures_every_package_as_a_runner_does(tmp_path: Path) -> None:
+    """smart-test's own list leaves packages out (the tracker). Measured by three shards
+    and not by the fourth, such a package has lines that only look uncovered."""
+    for name in ("core", "tracker"):
+        (tmp_path / "packages" / name / "src").mkdir(parents=True)
+    (tmp_path / "packages" / "no-source").mkdir()
+    command = remote.read_command(
+        ["pytest", remote.TARGETS, "--cov=packages/core/src", "--cov=packages/gone/src",
+         "--cov-config=.coveragerc"], tmp_path)
+    assert command is not None
+    assert command.kept == [remote.TARGETS, "--cov=packages/core/src",
+                            "--cov=packages/tracker/src", "--cov-config=.coveragerc", "--cov-report="]
+    unmeasured = remote.read_command(["pytest", remote.TARGETS], tmp_path)
+    assert unmeasured is not None and unmeasured.kept == [remote.TARGETS, "--cov-report="]
+
+
 def test_a_shard_run_here_is_not_told_where_its_coverage_goes(client: Client) -> None:
     """Tests that run coverage of their own inherit the environment. With the data
     file's place in it they combine, and delete, the files of the run they are part
