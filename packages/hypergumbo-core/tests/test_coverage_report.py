@@ -108,8 +108,10 @@ def sample(tmp_path_factory: pytest.TempPathFactory) -> Path:
     python("coverage", "json", "--show-contexts", "-o", "named.json")
     python("coverage", "json", "-o", "plain.json")
     python("coverage", "lcov", "-o", "plain.lcov")
-    assert main(["survey", "--backend", "tree-sitter", "--no-sketch-fan-out",
-                 "--no-handler-slices", "--out", str(root / "map.json"), str(root)]) == 0
+    # No --backend: the command writes it into this process's environment, and
+    # what a shared fixture leaves there stays for every later test of the worker.
+    assert main(["survey", "--no-sketch-fan-out", "--no-handler-slices",
+                 "--out", str(root / "map.json"), str(root)]) == 0
     return root
 
 
