@@ -628,6 +628,27 @@ class TestFindFilesMaxFileBytes:
         finally:
             set_max_file_bytes(None)
 
+    @pytest.mark.parametrize("ends", ["returns", "raises"])
+    def test_a_survey_s_limit_ends_with_the_survey(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ends: str,
+    ) -> None:
+        """Left behind, it drops another repository's larger files from the
+        next analysis in the process, and nothing says so."""
+        from hypergumbo_core.commands import survey
+
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "huge.py").write_text("x = 1\n" * 1000)
+        if ends == "raises":
+            def fails(*_args: object, **_kwargs: object) -> None:
+                raise ValueError("an analyzer failed")
+            monkeypatch.setattr(survey, "run_all_analyzers", fails)
+            with pytest.raises(ValueError, match="an analyzer failed"):
+                survey.run_survey(repo, out_path=tmp_path / "m.json", max_file_bytes=100)
+        else:
+            survey.run_survey(repo, out_path=tmp_path / "m.json", max_file_bytes=100)
+        assert [path.name for path in find_files(repo, ["*.py"])] == ["huge.py"]
+
     def test_explicit_overrides_global(self, tmp_path: Path) -> None:
         """Explicit max_file_bytes overrides global setting."""
         from hypergumbo_core.discovery import set_max_file_bytes

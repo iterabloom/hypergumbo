@@ -401,7 +401,7 @@ _SurveyFn = TypeVar("_SurveyFn", bound=Callable[..., Any])
 
 
 def _releases_file_index(fn: _SurveyFn) -> _SurveyFn:
-    """Release the process-global file index on EVERY exit path of ``fn``.
+    """Release what a run keeps for the whole process, on EVERY exit path of ``fn``.
 
     ``run_survey`` publishes its ``FileIndex`` through ``discovery.set_file_index``
     so every analyzer, linker and the file-anchor synthesis read one ``os.walk``.
@@ -420,7 +420,7 @@ def _releases_file_index(fn: _SurveyFn) -> _SurveyFn:
             active_declaration, install_declaration,
         )
         from hypergumbo_core.discovery import (
-            TraceDeps, set_active_trace_deps, set_file_index,
+            TraceDeps, set_active_trace_deps, set_file_index, set_max_file_bytes,
         )
 
         previous_declaration = active_declaration()
@@ -428,6 +428,9 @@ def _releases_file_index(fn: _SurveyFn) -> _SurveyFn:
             return fn(*args, **kwargs)
         finally:
             set_file_index(None)
+            # Kept, the size limit would drop another repository's larger
+            # files from the next analysis, and nothing would say so.
+            set_max_file_bytes(None)
             # The --trace-deps policy the walk applied is scoped to the same
             # run as the index it shaped (ADR-0004 §"Installed dependency
             # source").
