@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from hypergumbo_core.memory_headroom import (
+    MemoryPressureError,
     available_memory_mb,
     cgroup_headroom_mb,
     format_headroom,
     meminfo_available_mb,
+    stop_if_indexer_ran_out,
 )
 
 _MB = 1024 * 1024
@@ -111,3 +115,20 @@ def test_format_headroom() -> None:
     assert format_headroom(1024) == "1.0 GB"
     assert format_headroom(512) == "512 MB"
     assert format_headroom(0) == "0 MB"
+
+
+@pytest.mark.parametrize("returncode, printed, says", [
+    (-9, b"", "scip-x was killed (exit -9)"),
+    (137, b"", "scip-x was killed (exit 137)"),
+    (1, b"fatal error: runtime: out of memory", "scip-x ran out of memory (exit 1)."),
+    (134, b"FATAL ERROR: JavaScript heap out of memory", "--max-old-space-size"),
+])
+def test_an_indexer_out_of_memory_stops_the_run(returncode: int, printed: bytes, says: str) -> None:
+    with pytest.raises(MemoryPressureError) as stopped:
+        stop_if_indexer_ran_out("scip-x", returncode, printed)
+    assert says in str(stopped.value)
+
+
+@pytest.mark.parametrize("returncode, printed", [(1, b"no tsconfig.json"), (0, b"runtime: out of memory")])
+def test_any_other_end_of_an_indexer_lets_the_run_go_on(returncode: int, printed: bytes) -> None:
+    stop_if_indexer_ran_out("scip-x", returncode, printed)
