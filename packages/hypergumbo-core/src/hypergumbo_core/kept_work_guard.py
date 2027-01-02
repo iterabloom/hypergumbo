@@ -396,6 +396,8 @@ EXEMPT: dict[str, str] = {
     _CORE + "discovery.py::set_global_on_file_skipped": _SETTER,
     _CORE + "discovery.py::set_locale_excludes": _SETTER,
     _CORE + "discovery.py::set_max_file_bytes": _SETTER,
+    _CORE + "memory_reservations.py::held":
+        _per_run("released_at_the_end drops what a run holds when the run ends"),
     _CORE + "discovery.py::set_trace_deps_override": _SETTER,
     _CORE + "entrypoints.py::Entrypoint.__post_init__": _CONSTRUCTION,
     _CORE + "forked_workers.py::before_fork":

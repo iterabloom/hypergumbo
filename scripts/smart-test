@@ -1808,12 +1808,12 @@ run_pytest() {
             # The tests' part of a remote run's time: from when the runners were asked.
             local pytest_start_s=$remote_start_s
         else
-            local pytest_start_s=$SECONDS
             # Tests drive this function alone; then there is nothing to call.
             if declare -F hold_memory_for_the_tests > /dev/null; then
                 # shellcheck disable=SC2086
                 hold_memory_for_the_tests $test_targets "${extra_args[@]}"
             fi
+            local pytest_start_s=$SECONDS
             ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} env -u FORCE_COLOR -u COLORTERM PYTHONPATH="$plugin_path" pytest $test_targets "${COV_PATHS[@]}" --junit-xml="$JUNIT_XML" "${extra_args[@]}" > "$PYTEST_LOG" 2>&1 || exit_code=$?
         fi
         # Corrective re-derivation: these may only ESCALATE to failure, never
