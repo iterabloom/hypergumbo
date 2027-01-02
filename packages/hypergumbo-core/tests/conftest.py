@@ -201,8 +201,10 @@ def isolate_hypergumbo_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     reproducibility, which offline-mode delivers cheaply.
     """
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "_xdg_cache"))
-    # What a survey in a test writes down for other runs stays in the test.
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "_xdg_state"))
+    # What a survey in a test writes down for other runs stays in the test, and
+    # beside its directory: in it, a test that analyses ``tmp_path`` would find
+    # the run's own record there as a source file.
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path.with_name(tmp_path.name + "_xdg_state")))
     monkeypatch.setenv("HF_HOME", str(Path.home() / ".cache" / "huggingface"))
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
 

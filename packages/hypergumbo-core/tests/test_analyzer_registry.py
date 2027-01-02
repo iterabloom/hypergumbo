@@ -1336,14 +1336,14 @@ class TestRunAllAnalyzersPathNormalization:
         )
         from hypergumbo_core.ir import AnalysisRun, Span, Symbol
 
-        repo_root = Path("/home/user/myrepo")
+        repo_root = Path("/no-such-directory/myrepo")
 
         sym_absolute = Symbol(
-            id="java:/home/user/myrepo/src/Main.java:1-10:Main:class",
+            id="java:/no-such-directory/myrepo/src/Main.java:1-10:Main:class",
             name="Main",
             kind="class",
             language="java",
-            path="/home/user/myrepo/src/Main.java",
+            path="/no-such-directory/myrepo/src/Main.java",
             span=Span(start_line=1, end_line=10, start_col=0, end_col=0),
             origin="java",
             origin_run_id="run1",
@@ -1392,7 +1392,7 @@ class TestRunAllAnalyzersPathNormalization:
         )
         from hypergumbo_core.ir import AnalysisRun, Span, UsageContext
 
-        repo_root = Path("/home/user/myrepo")
+        repo_root = Path("/no-such-directory/myrepo")
 
         uc = UsageContext(
             id="uc1",
@@ -1401,7 +1401,7 @@ class TestRunAllAnalyzersPathNormalization:
             symbol_ref=None,
             position="args[0]",
             metadata={},
-            path="/home/user/myrepo/routes/web.py",
+            path="/no-such-directory/myrepo/routes/web.py",
             span=Span(start_line=5, end_line=5, start_col=0, end_col=40),
         )
 
@@ -1435,7 +1435,7 @@ class TestRunAllAnalyzersPathNormalization:
         )
         from hypergumbo_core.ir import AnalysisRun, Span, Symbol
 
-        repo_root = Path("/home/user/myrepo")
+        repo_root = Path("/no-such-directory/myrepo")
 
         sym = Symbol(
             id="c:/usr/include/stdlib.h:1-5:malloc:function",
@@ -1484,13 +1484,13 @@ class TestRunAllAnalyzersPathNormalization:
         )
         from hypergumbo_core.ir import AnalysisRun
 
-        repo_root = Path("/home/user/myrepo")
+        repo_root = Path("/no-such-directory/myrepo")
 
         run = MagicMock(spec=AnalysisRun)
         run.to_dict.return_value = {"pass": "test"}
         run.pass_id = "test"
         run.failed_files = [
-            {"path": "/home/user/myrepo/src/Broken.cs", "reason": "OSError"},
+            {"path": "/no-such-directory/myrepo/src/Broken.cs", "reason": "OSError"},
             {"path": "already/relative.py", "reason": "SyntaxError"},
             {"path": "/elsewhere/outside.go", "reason": "OSError"},
         ]
