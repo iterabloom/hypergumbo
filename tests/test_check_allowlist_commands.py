@@ -134,6 +134,21 @@ def test_a_module_level_call_runs_at_import_but_a_table_does_not(tmp_path):
     assert _reaches(root, "pkg.c:other", "pkg.b:rule")
 
 
+def test_what_a_module_does_only_as_a_program_is_not_reached_by_importing_it(tmp_path):
+    root = _tree(tmp_path, {
+        "pkg/b.py": """
+            def sink(): ...
+            def used(): ...
+            def main(): sink()
+            if __name__ == "__main__":
+                main()
+            """,
+        "pkg/a.py": "from .b import used\ndef cmd(): used()\n"})
+    assert _reaches(root, "pkg.a:cmd", "pkg.b:used")
+    assert not _reaches(root, "pkg.a:cmd", "pkg.b:sink")
+    assert _reaches(root, "pkg.b:main", "pkg.b:sink"), "named as a root, it still is"
+
+
 def test_a_common_method_name_on_an_unknown_receiver_is_dropped_and_counted(tmp_path):
     defs = "".join(f"class C{i}:\n    def run(self):\n        pass\n" for i in range(5))
     root = _tree(tmp_path, {

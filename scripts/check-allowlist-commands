@@ -183,6 +183,10 @@ CUTS: tuple[Cut, ...] = (
     Cut(("*",), "hypergumbo_core.commands.survey:run_survey", "hypergumbo_core.safety_zones:user_out_open_json_dump_gzip",
         "gzip_output is set only by survey's --gzip; every other caller of run_survey leaves it False",
         except_=("survey",)),
+    Cut(("*",), "hypergumbo_core.memory_reservations:released_at_the_end", "hypergumbo_core.memory_reservations:_released",
+        "importing a module that holds a decorated function applies the decorator and calls nothing it wraps; "
+        "what a run holds is given back by the analysing commands",
+        except_=tuple(sorted(ANALYSIS))),
 )
 
 
@@ -303,6 +307,11 @@ def _data_method(func, m) -> bool:
     return isinstance(base, ast.Name) and m.defs.get(base.id) == "var"
 
 
+def _script_guard(node: ast.stmt) -> bool:
+    """``if __name__ == "__main__":``, with no ``else``."""
+    return isinstance(node, ast.If) and not node.orelse and ast.unparse(node.test) == "__name__ == '__main__'"
+
+
 def _decorator_callees(node) -> list:
     """What a decorator RUNS at import: its callee. Its arguments (a requirements
     table, a pass id) are data handed to the registry, walked with the decorated
@@ -387,6 +396,8 @@ def build_graph(root: Path) -> Graph:
         import_time: list = []
         refs: list = []
         for node in m.tree.body:
+            if _script_guard(node):
+                continue  # runs where the module is the program, never on import
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 plan.append((f"{m.name}:{node.name}", [node], None, "body"))
                 import_time += _decorator_callees(node)
